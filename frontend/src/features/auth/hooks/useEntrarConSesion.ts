@@ -10,8 +10,9 @@ export function useEntrarConSesion() {
   const location = useLocation()
 
   return (sesion: SesionRespuesta, recordar = false) => {
+    const destino = destinoTrasIngresar(location, sesion.usuario)
     iniciar(sesion, recordar)
     // En Ingresar/Crear cuenta la guarda SoloInvitados calcula el mismo destino.
-    navigate(destinoTrasIngresar(location.state, sesion.usuario), { replace: true })
+    navigate(destino, { replace: true })
   }
 }

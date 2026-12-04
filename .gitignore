@@ -37,3 +37,8 @@ frontend/npm-debug.log*
 frontend/yarn-debug.log*
 frontend/yarn-error.log*
 frontend/pnpm-debug.log*
+frontend/playwright-report/
+frontend/test-results/
+frontend/debug.log
+debug.log
+

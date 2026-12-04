@@ -18,8 +18,14 @@ api.interceptors.request.use((peticion) => {
 api.interceptors.response.use(
   (respuesta) => respuesta,
   (error: AxiosError<ErrorApi>) => {
+    const url = error.config?.url ?? ''
+    const esIntentoIngreso = url.includes('/auth/login') || url.includes('/auth/google')
     // Token vencido o inválido: se cierra la sesión local para que las guardas manden a login.
-    if (error.response?.status === 401 && error.response.data?.codigo === 'NO_AUTENTICADO') {
+    if (
+      error.response?.status === 401 &&
+      !esIntentoIngreso &&
+      (error.response.data?.codigo === 'NO_AUTENTICADO' || useSesionStore.getState().token !== null)
+    ) {
       useSesionStore.getState().cerrar()
     }
     return Promise.reject(error)

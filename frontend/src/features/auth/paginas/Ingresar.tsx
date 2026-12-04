@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router'
 import { Aviso } from '@/components/Aviso'
+import { obtenerDesde, rutaAuthConDesde } from '@/routes/destinoTrasIngresar'
 import { BotonGoogle } from '../componentes/BotonGoogle'
 import { FormularioIngreso } from '../componentes/FormularioIngreso'
 import { PanelIngreso } from '../componentes/PanelIngreso'
@@ -8,7 +9,8 @@ import { Logo } from '@/components/Logo'
 
 export function Ingresar() {
   const location = useLocation()
-  const vieneDeRutaProtegida = Boolean((location.state as { desde?: string } | null)?.desde)
+  const desde = obtenerDesde(location)
+  const vieneDeRutaProtegida = Boolean(desde)
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
@@ -21,7 +23,11 @@ export function Ingresar() {
           <h1 className="text-[34px] font-bold tracking-tight text-oscuro">Ingresar</h1>
           <p className="mt-1 text-[15px] text-gris">
             ¿No tienes cuenta?{' '}
-            <Link to="/registro" state={location.state} className="font-bold text-azul hover:underline">
+            <Link
+              to={rutaAuthConDesde('/registro', desde)}
+              state={desde ? { desde } : null}
+              className="font-bold text-azul hover:underline"
+            >
               Regístrate gratis
             </Link>
           </p>

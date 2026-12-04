@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router'
 import { BotonEnlace } from '@/components/BotonEnlace'
 import { Contenedor } from '@/components/Contenedor'
 import { TarjetaEstado } from '@/components/TarjetaEstado'
-import { dayjs } from '@/lib/fechas'
+import { dayjs, enBogota } from '@/lib/fechas'
 import { useCompraStore } from '@/store/compraStore'
 import { urlResultados } from '@/features/viajes/hooks/useBusquedaUrl'
 import type { ViajeResumen } from '@/types'
@@ -44,11 +44,11 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
     replace(sillas.map((s) => pasajeroDe(s, getValues('pasajeros'))))
 
   const r = useReserva(viaje.id, sincronizarPasajeros)
-  const yaSalio = dayjs(viaje.salida).isBefore(dayjs())
+  const yaSalio = enBogota(viaje.salida).isBefore(dayjs())
 
-  const volver = () => {
-    r.abandonar()
-    navigate(urlResultados({ origen: viaje.origen, destino: viaje.destino, fecha: dayjs(viaje.salida).format('YYYY-MM-DD') }))
+  const volver = async () => {
+    await r.abandonar()
+    navigate(urlResultados({ origen: viaje.origen, destino: viaje.destino, fecha: enBogota(viaje.salida).format('YYYY-MM-DD') }))
   }
 
   const irAPagar = handleSubmit((datos) => {
@@ -58,7 +58,7 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
 
   return (
     <Contenedor className="py-7">
-      <button type="button" onClick={volver} className="text-[15px] font-bold text-azul hover:underline">
+      <button type="button" onClick={() => void volver()} className="text-[15px] font-bold text-azul hover:underline">
         ← Volver a resultados
       </button>
       <div className="mt-4">
