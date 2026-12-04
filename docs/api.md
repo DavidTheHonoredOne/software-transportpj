@@ -1,0 +1,255 @@
+# Contrato de API – Transporte intermunicipal
+
+Propuesta del frontend para acordar con el equipo de backend. Los tipos de TypeScript
+equivalentes están en `src/types/`. Mientras el backend no exista, `src/mocks/` implementa
+este contrato con MSW (`VITE_USE_MOCKS=true`).
+
+## Convenciones
+
+- **URL base:** `/api` (configurable con `VITE_API_URL`).
+- **Formato:** JSON en UTF-8. Los nombres de los campos van en español y en camelCase.
+- **Fechas:** ISO 8601 con zona horaria de Colombia, por ejemplo `2026-12-02T06:30:00-05:00`.
+  Las fechas sin hora usan el formato `YYYY-MM-DD`.
+- **Dinero:** pesos colombianos (COP) en números enteros, sin decimales. Ejemplo: `35000`.
+- **Autenticación:** encabezado `Authorization: Bearer <token>`. El token se obtiene al ingresar.
+- **Roles:** `cliente` o `admin`.
+
+### Formato de error
+
+Toda respuesta 4xx o 5xx trae este cuerpo:
+
+```json
+{ "codigo": "SILLA_OCUPADA", "mensaje": "La silla 11 ya la tomó otra persona.", "detalles": {} }
+```
+
+| HTTP | `codigo` | Cuándo |
+|------|----------|--------|
+| 400 | `DATOS_INVALIDOS` | El cuerpo no pasa la validación. `detalles` trae `{ campo: mensaje }`. |
+| 401 | `NO_AUTENTICADO` | Falta el token o el token no es válido. |
+| 401 | `CREDENCIALES_INVALIDAS` | El correo o la contraseña no coinciden. |
+| 403 | `SIN_PERMISO` | El usuario no tiene el rol necesario. |
+| 404 | `NO_ENCONTRADO` | El recurso no existe. |
+| 409 | `CORREO_REGISTRADO` | Ya existe una cuenta con ese correo. |
+| 409 | `SILLA_OCUPADA` | Alguna silla ya no está libre. `detalles: { sillas: number[] }`. |
+| 409 | `CRUCE_BUS` / `CRUCE_CONDUCTOR` | Cruce de horario al programar. Ver `POST /admin/viajes`. |
+| 409 | `NO_CANCELABLE` | La compra ya salió o ya estaba cancelada. |
+| 409 | `RUTA_DUPLICADA` / `BUS_DUPLICADO` | Ya existe una ruta con ese origen y destino, o un bus con ese número. |
+| 410 | `RESERVA_EXPIRADA` | La reserva venció y las sillas se liberaron. |
+| 410 | `ENLACE_VENCIDO` | El enlace para recuperar la contraseña venció o ya se usó. |
+
+---
+
+## 1. Autenticación
+
+### `POST /auth/login`
+- **Recibe:** `{ correo: string, contrasena: string }`
+- **Devuelve 200:** `SesionRespuesta` = `{ token: string, usuario: Usuario }`
+- **Errores:** 400, 401 `CREDENCIALES_INVALIDAS`
+
+### `POST /auth/registro`
+- **Recibe:** `RegistroDatos`
+  ```ts
+  { nombres, apellidos, tipoDocumento: 'CC'|'CE'|'TI'|'PA', numeroDocumento,
+    correo, celular, contrasena, aceptaTerminos: true }
+  ```
+  Reglas de la contraseña: mínimo 8 caracteres, al menos una mayúscula y al menos un número.
+- **Devuelve 201:** `SesionRespuesta`. El usuario queda con sesión iniciada.
+- **Errores:** 400, 409 `CORREO_REGISTRADO`
+
+### `POST /auth/google`
+- **Recibe:** `{ credencial: string }`, el ID token que entrega Google Identity Services.
+- **Devuelve 200:** `SesionRespuesta`. Si la cuenta no existía, se crea con rol `cliente`.
+- **Errores:** 401 `CREDENCIALES_INVALIDAS`
+
+### `GET /auth/yo` 🔒
+- **Devuelve 200:** `Usuario`
+- **Errores:** 401
+
+### `POST /auth/recuperar`
+- **Recibe:** `{ correo: string }`
+- **Devuelve 202:** `{ correoEnmascarado: string, venceEnMinutos: number }`. Responde 202 aunque
+  el correo no exista, para no revelar qué correos están registrados.
+  El correo enviado trae un enlace a `/recuperar?token=<token>`.
+
+### `POST /auth/restablecer`
+- **Recibe:** `{ token: string, contrasena: string }`
+- **Devuelve 200:** `SesionRespuesta`
+- **Errores:** 400, 410 `ENLACE_VENCIDO`
+
+```ts
+Usuario = { id: string, nombres: string, apellidos: string, correo: string,
+            tipoDocumento: TipoDocumento, numeroDocumento: string, celular: string,
+            rol: 'cliente' | 'admin' }
+```
+
+---
+
+## 2. Consulta de viajes (pública)
+
+### `GET /ciudades`
+- **Devuelve 200:** `string[]`. Ciudades con al menos una ruta activa.
+
+### `GET /rutas`
+- **Devuelve 200:** `Ruta[]`. Solo las rutas activas. Se usa para "Rutas frecuentes".
+
+### `GET /viajes?origen=&destino=&fecha=YYYY-MM-DD`
+- **Devuelve 200:** `ViajeResumen[]`, ordenado por hora de salida. Incluye los viajes agotados
+  (`sillasLibres = 0`). No incluye los que ya salieron.
+- **Errores:** 400
+
+```ts
+ViajeResumen = { id: string, rutaId: string, origen: string, destino: string,
+                 salida: string /* ISO */, llegada: string /* ISO */, duracionMin: number,
+                 precio: number, busNumero: string, capacidad: number, sillasLibres: number }
+```
+
+### `GET /viajes/disponibilidad?origen=&destino=&desde=YYYY-MM-DD&dias=7`
+- **Devuelve 200:** `DisponibilidadDia[]` = `{ fecha: 'YYYY-MM-DD', viajes: number, conSillas: number }[]`
+  Alimenta la franja de días y la sugerencia "El jueves 3 hay 4 viajes".
+
+### `GET /viajes/:id`
+- **Devuelve 200:** `ViajeResumen`
+- **Errores:** 404
+
+### `GET /viajes/:id/sillas`
+- **Devuelve 200:** `MapaSillas` = `{ viajeId: string, capacidad: number, ocupadas: number[] }`
+  `ocupadas` incluye las sillas vendidas y las que otro usuario tiene reservadas.
+  Distribución 2 + 2: las sillas 1 y 2 van a la izquierda del pasillo y la 3 y la 4 a la
+  derecha, y así en cada fila.
+
+---
+
+## 3. Compra 🔒
+
+### `POST /reservas`
+Aparta las sillas por `VITE_RESERVA_MINUTOS` minutos (10 en producción).
+- **Recibe:** `{ viajeId: string, sillas: number[] }`, de 1 a 5 sillas.
+- **Devuelve 201:** `Reserva`
+- **Errores:** 400 (0 sillas o más de 5), 409 `SILLA_OCUPADA` con `detalles.sillas`
+
+```ts
+Reserva = { id: string, viajeId: string, sillas: number[],
+            creadaEn: string, expiraEn: string /* ISO */,
+            estado: 'activa' | 'pagada' | 'expirada' | 'liberada' }
+```
+
+### `PUT /reservas/:id`
+Cambia las sillas de una reserva activa. El tiempo que queda **no** se reinicia.
+- **Recibe:** `{ sillas: number[] }`
+- **Devuelve 200:** `Reserva`
+- **Errores:** 400, 409 `SILLA_OCUPADA`, 410 `RESERVA_EXPIRADA`
+
+### `GET /reservas/:id`
+- **Devuelve 200:** `Reserva`
+- **Errores:** 404, 410 `RESERVA_EXPIRADA`
+
+### `DELETE /reservas/:id`
+Libera las sillas cuando el usuario abandona la compra.
+- **Devuelve 204**
+
+### `POST /pagos`
+Envía el pago a la pasarela externa. En producción los datos de la tarjeta van directo a la
+pasarela y aquí solo viaja su token. El mock recibe los datos para poder simular resultados.
+- **Recibe:**
+  ```ts
+  { reservaId: string,
+    pasajeros: { silla: number, nombre: string, documento: string }[], // uno por cada silla
+    metodo: 'tarjeta' | 'pse',
+    tarjeta?: { numero: string, nombre: string, vence: 'MM/AA', cvv: string, cuotas: number },
+    pse?: { banco: string, tipoPersona: 'natural' | 'juridica' } }
+  ```
+- **Devuelve 201:** `Pago` = `{ id: string, estado: 'aprobado' | 'rechazado' | 'pendiente', compraId?: string, mensaje?: string }`
+  - `aprobado`: trae `compraId`. La reserva pasa a `pagada`.
+  - `rechazado`: la reserva sigue activa y se puede reintentar mientras quede tiempo.
+  - `pendiente` (PSE): consultar `GET /pagos/:id` hasta que el estado cambie.
+- **Errores:** 400, 410 `RESERVA_EXPIRADA`
+
+### `GET /pagos/:id`
+- **Devuelve 200:** `Pago`
+
+### `GET /compras/:id`
+- **Devuelve 200:** `Compra`
+- **Errores:** 403 (la compra es de otro usuario), 404
+
+```ts
+Compra = { id: string /* "TR-000123" */, viaje: ViajeResumen, tiquetes: Tiquete[],
+           total: number, metodoPago: 'tarjeta' | 'pse', creadaEn: string,
+           estado: 'activa' | 'cancelada', canceladaEn?: string,
+           reembolso?: { porcentaje: number, valor: number } }
+Tiquete = { id: string, codigo: string /* contenido del QR */, silla: number,
+            pasajero: { nombre: string, documento: string } }
+```
+
+---
+
+## 4. Mis tiquetes y cancelación 🔒
+
+### `GET /compras?filtro=proximos|pasados|cancelados`
+- **Devuelve 200:** `Compra[]` del usuario autenticado.
+  - `proximos`: activas que aún no salen, de la más cercana a la más lejana.
+  - `pasados`: activas que ya salieron, de la más reciente a la más antigua.
+  - `cancelados`: canceladas, de la más reciente a la más antigua.
+
+### `GET /compras/:id/reembolso`
+Cotiza el reembolso **antes** de confirmar la cancelación.
+- **Devuelve 200:** `CotizacionReembolso`
+  ```ts
+  { pagado: number, porcentaje: 90 | 50 | 0, valor: number, minutosParaSalida: number }
+  ```
+  Reglas: más de 24 h → 90 %. Entre 24 h y 2 h → 50 %. Menos de 2 h → 0 %.
+- **Errores:** 409 `NO_CANCELABLE`
+
+### `POST /compras/:id/cancelar`
+- **Devuelve 200:** `Compra` con `estado: 'cancelada'` y `reembolso`. Las sillas quedan libres.
+  El porcentaje se calcula otra vez en el servidor en el momento de cancelar.
+- **Errores:** 409 `NO_CANCELABLE`
+
+---
+
+## 5. Administración 🔒 (solo rol `admin`, si no → 403 `SIN_PERMISO`)
+
+### Rutas
+- `GET /admin/rutas` → `Ruta[]`, incluye las inactivas.
+- `POST /admin/rutas` recibe `RutaDatos` → 201 `Ruta`
+- `PUT /admin/rutas/:id` recibe `RutaDatos` → 200 `Ruta`
+- Errores: 400 (el origen es igual al destino, o la duración o el precio no son válidos),
+  409 `RUTA_DUPLICADA`
+
+```ts
+Ruta = { id: string, origen: string, destino: string, duracionMin: number,
+         precio: number, activa: boolean }
+RutaDatos = Omit<Ruta, 'id'>
+```
+
+### Buses y conductores
+- `GET /admin/buses` → `Bus[]`
+- `POST /admin/buses` recibe `{ numero: string, placa: string, capacidad: number }` → 201 `Bus`
+  (409 `BUS_DUPLICADO`)
+- `GET /admin/conductores` → `Conductor[]`
+- `POST /admin/conductores` recibe `{ nombres, apellidos, licencia }` → 201 `Conductor`
+
+```ts
+Bus = { id: string, numero: string, placa: string, capacidad: number,
+        distribucion: '2+2', estado: 'disponible' | 'en_viaje' | 'mantenimiento' }
+Conductor = { id: string, nombres: string, apellidos: string, licencia: string,
+              estado: 'disponible' | 'en_viaje', viajesHoy: number }
+```
+
+### Viajes (despacho)
+- `GET /admin/viajes?fecha=YYYY-MM-DD` → `ViajeAdmin[]`. Alimenta la agenda del día.
+  ```ts
+  ViajeAdmin = { id: string, rutaId: string, origen: string, destino: string,
+                 salida: string, llegada: string, busId: string, busNumero: string,
+                 conductorId: string, conductorNombre: string }
+  ```
+- `POST /admin/viajes`
+  - **Recibe:** `{ rutaId: string, fecha: 'YYYY-MM-DD', hora: 'HH:mm', busId: string, conductorId: string }`
+  - **Devuelve 201:** `ViajeAdmin`. La llegada se calcula como la salida más la duración de la ruta.
+  - **Errores:**
+    - 400: la ruta está inactiva, el bus está en mantenimiento o la fecha ya pasó.
+    - 409 `CRUCE_BUS` / `CRUCE_CONDUCTOR`:
+      ```ts
+      detalles: { conflicto: { viajeId, salida, llegada },
+                  busesLibres: { id, numero }[], conductoresLibres: { id, nombre }[] }
+      ```
+      Hay cruce si los intervalos `[salida, llegada)` se solapan para el mismo bus o el mismo conductor.

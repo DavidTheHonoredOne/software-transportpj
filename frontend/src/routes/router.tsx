@@ -1,0 +1,57 @@
+import { createBrowserRouter, Navigate } from 'react-router'
+import { DisenoPrincipal } from '@/components/layout/DisenoPrincipal'
+import { RequiereSesion } from './RequiereSesion'
+import { RequiereAdmin } from './RequiereAdmin'
+import { SoloInvitados } from './SoloInvitados'
+import { NoEncontrado } from './NoEncontrado'
+import { PaginaPendiente } from './PaginaPendiente'
+import { Ingresar } from '@/features/auth/paginas/Ingresar'
+import { Registro } from '@/features/auth/paginas/Registro'
+import { RecuperarContrasena } from '@/features/auth/paginas/RecuperarContrasena'
+import { Inicio } from '@/features/viajes/paginas/Inicio'
+import { Resultados } from '@/features/viajes/paginas/Resultados'
+import { SillasPasajeros } from '@/features/compra/paginas/SillasPasajeros'
+import { Pago } from '@/features/compra/paginas/Pago'
+import { PagoAprobado } from '@/features/compra/paginas/PagoAprobado'
+import { MisTiquetes } from '@/features/tiquetes/paginas/MisTiquetes'
+import { DetalleCompra } from '@/features/tiquetes/paginas/DetalleCompra'
+
+export const router = createBrowserRouter([
+  // Ingresar y Crear cuenta: pantalla dividida, sin encabezado.
+  {
+    element: <SoloInvitados />,
+    children: [
+      { path: '/ingresar', element: <Ingresar /> },
+      { path: '/registro', element: <Registro /> },
+    ],
+  },
+  {
+    element: <DisenoPrincipal />,
+    children: [
+      { index: true, element: <Inicio /> },
+      { path: '/viajes', element: <Resultados /> },
+      { path: '/recuperar', element: <RecuperarContrasena /> },
+      {
+        element: <RequiereSesion />,
+        children: [
+          { path: '/compra/:viajeId', element: <SillasPasajeros /> },
+          { path: '/compra/:viajeId/pago', element: <Pago /> },
+          { path: '/compra/confirmacion/:compraId', element: <PagoAprobado /> },
+          { path: '/mis-tiquetes', element: <MisTiquetes /> },
+          { path: '/mis-tiquetes/:compraId', element: <DetalleCompra /> },
+        ],
+      },
+      { path: '*', element: <NoEncontrado /> },
+    ],
+  },
+  {
+    path: '/admin',
+    element: <RequiereAdmin />,
+    children: [
+      { index: true, element: <Navigate to="/admin/rutas" replace /> },
+      { path: 'rutas', element: <PaginaPendiente titulo="Rutas" /> },
+      { path: 'viajes', element: <PaginaPendiente titulo="Programar viaje" /> },
+      { path: 'flota', element: <PaginaPendiente titulo="Buses y conductores" /> },
+    ],
+  },
+])

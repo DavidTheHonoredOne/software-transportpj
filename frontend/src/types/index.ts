@@ -1,0 +1,6 @@
+export type * from './comun'
+export type * from './auth'
+export type * from './viajes'
+export type * from './compra'
+export type * from './tiquetes'
+export type * from './admin'
