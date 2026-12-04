@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+/* Tokens de diseño (ver CLAUDE.md › Diseño y docs/mockups.pdf) */
+@theme {
+  --font-sans: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+
+  --color-azul: #1d4ed8;
+  --color-azul-claro: #eff4ff;
+  --color-azul-medio: #3b82f6;
+  --color-naranja: #f97316;
+  --color-naranja-claro: #fff4ed;
+  --color-oscuro: #101828;
+  --color-oscuro-2: #1d2939;
+  --color-fondo: #f7f8fa;
+  --color-borde: #e4e7ec;
+  --color-gris: #475467;
+  --color-etiqueta: #344054;
+  --color-gris-claro: #98a2b3;
+  --color-apagado: #d0d5dd;
+  --color-verde: #05603a;
+  --color-verde-claro: #ecfdf3;
+  --color-rojo: #b42318;
+  --color-rojo-claro: #fef3f2;
+
+  --radius-campo: 12px;
+  --radius-tarjeta: 20px;
+
+  --shadow-flotante: 0 12px 32px -8px rgb(16 24 40 / 0.18);
+}
+
+@layer base {
+  html {
+    @apply bg-fondo text-oscuro antialiased;
+  }
+  body {
+    @apply min-h-screen font-sans;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-azul;
+  }
+}
+
+@media print {
+  .no-imprimir {
+    display: none !important;
+  }
+}
