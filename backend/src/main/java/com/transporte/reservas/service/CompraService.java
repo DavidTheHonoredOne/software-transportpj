@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -269,10 +270,12 @@ public class CompraService {
             throw ApiException.notFound("La compra no existe.");
         }
         String clave = idTexto.trim();
-        Optional<Compra> encontrada = compraRepository.findDetalleByCodigoCompra(clave);
+        String claveUpper = clave.toUpperCase(Locale.ROOT);
+        Optional<Compra> encontrada = compraRepository.findDetalleByCodigoCompra(claveUpper);
         if (encontrada.isEmpty()) {
+            String parteNumerica = claveUpper.startsWith("TR-") ? claveUpper.substring(3) : clave;
             try {
-                Integer idNumerico = Integer.valueOf(clave);
+                Integer idNumerico = Integer.valueOf(parteNumerica);
                 encontrada = compraRepository.findDetalleByIdCompra(idNumerico);
             } catch (NumberFormatException ignored) {
                 // Seguirá hacia 404

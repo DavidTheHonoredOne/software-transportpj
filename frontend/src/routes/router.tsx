@@ -4,7 +4,9 @@ import { RequiereSesion } from './RequiereSesion'
 import { RequiereAdmin } from './RequiereAdmin'
 import { SoloInvitados } from './SoloInvitados'
 import { NoEncontrado } from './NoEncontrado'
-import { PaginaPendiente } from './PaginaPendiente'
+import { AdminFlota } from '@/features/admin/paginas/AdminFlota'
+import { AdminRutas } from '@/features/admin/paginas/AdminRutas'
+import { AdminViajes } from '@/features/admin/paginas/AdminViajes'
 import { Ingresar } from '@/features/auth/paginas/Ingresar'
 import { Registro } from '@/features/auth/paginas/Registro'
 import { RecuperarContrasena } from '@/features/auth/paginas/RecuperarContrasena'
@@ -49,9 +51,9 @@ export const router = createBrowserRouter([
     element: <RequiereAdmin />,
     children: [
       { index: true, element: <Navigate to="/admin/rutas" replace /> },
-      { path: 'rutas', element: <PaginaPendiente titulo="Rutas" /> },
-      { path: 'viajes', element: <PaginaPendiente titulo="Programar viaje" /> },
-      { path: 'flota', element: <PaginaPendiente titulo="Buses y conductores" /> },
+      { path: 'rutas', element: <AdminRutas /> },
+      { path: 'viajes', element: <AdminViajes /> },
+      { path: 'flota', element: <AdminFlota /> },
     ],
   },
 ])

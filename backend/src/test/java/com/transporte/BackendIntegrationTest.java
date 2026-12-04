@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.FechaColombia;
+import com.transporte.logistica.domain.Viaje;
+import com.transporte.logistica.repository.ViajeRepository;
 import com.transporte.pagos.domain.Pago;
 import com.transporte.pagos.domain.TipoPago;
 import com.transporte.pagos.repository.PagoRepository;
@@ -18,11 +20,15 @@ import com.transporte.reservas.domain.Cancelacion;
 import com.transporte.reservas.domain.Compra;
 import com.transporte.reservas.repository.CancelacionRepository;
 import com.transporte.reservas.repository.CompraRepository;
+import com.transporte.usuarios.domain.TokenRecuperacion;
+import com.transporte.usuarios.repository.TokenRecuperacionRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -49,6 +55,12 @@ class BackendIntegrationTest {
 
     @Autowired
     private PagoRepository pagoRepository;
+
+    @Autowired
+    private ViajeRepository viajeRepository;
+
+    @Autowired
+    private TokenRecuperacionRepository tokenRecuperacionRepository;
 
     @Test
     void flujoCompletoLogisticaReservasPagosYCancelaciones() throws Exception {
@@ -217,6 +229,66 @@ class BackendIntegrationTest {
                 .andExpect(jsonPath("$.codigo").value("CRUCE_CONDUCTOR"))
                 .andExpect(jsonPath("$.detalles.conflicto.viajeId").value(viajeId));
 
+        // 3b. Verificación de filtrado de fechas YYYY-MM-DD en zona America/Bogota (-05:00)
+        // Un viaje a las 22:30-05:00 equivale a 03:30Z del día siguiente en UTC; debe caer en fechaNocturna.
+        LocalDate fechaNocturna = fechaFutura.plusDays(1);
+        MvcResult viajeNocturnoRes = mockMvc.perform(post("/admin/viajes")
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "rutaId", rutaId,
+                                "fecha", fechaNocturna.toString(),
+                                "hora", "22:30",
+                                "busId", bus2Id,
+                                "conductorId", cond2Id
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String viajeNocturnoId = objectMapper.readTree(viajeNocturnoRes.getResponse().getContentAsString())
+                .get("id").asText();
+
+        mockMvc.perform(get("/viajes")
+                        .param("origen", orig)
+                        .param("destino", dest)
+                        .param("fecha", fechaNocturna.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(viajeNocturnoId));
+
+        mockMvc.perform(get("/viajes")
+                        .param("origen", orig)
+                        .param("destino", dest)
+                        .param("fecha", fechaNocturna.plusDays(1).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/viajes/disponibilidad")
+                        .param("origen", orig)
+                        .param("destino", dest)
+                        .param("desde", fechaNocturna.toString())
+                        .param("dias", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].fecha").value(fechaNocturna.toString()))
+                .andExpect(jsonPath("$[0].viajes").value(1))
+                .andExpect(jsonPath("$[1].fecha").value(fechaNocturna.plusDays(1).toString()))
+                .andExpect(jsonPath("$[1].viajes").value(0));
+
+        MvcResult adminFechaNocturnaRes = mockMvc.perform(get("/admin/viajes")
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .param("fecha", fechaNocturna.toString()))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode adminNocturnaJson = objectMapper.readTree(adminFechaNocturnaRes.getResponse().getContentAsString());
+        assertThat(adminNocturnaJson.toString()).contains("\"id\":\"" + viajeNocturnoId + "\"");
+
+        MvcResult adminDiaSigRes = mockMvc.perform(get("/admin/viajes")
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .param("fecha", fechaNocturna.plusDays(1).toString()))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(adminDiaSigRes.getResponse().getContentAsString())
+                .doesNotContain("\"id\":\"" + viajeNocturnoId + "\"");
+
         // 4. Reservas: crear, 409 silla ocupada, PUT 5x5 sin reiniciar expiraEn, DELETE, expiración on-demand
         MvcResult res1 = mockMvc.perform(post("/reservas")
                         .header("Authorization", "Bearer " + tokenCliente)
@@ -339,7 +411,16 @@ class BackendIntegrationTest {
                 .andExpect(jsonPath("$.estado").value("aprobado"))
                 .andExpect(jsonPath("$.compraId").isString())
                 .andReturn();
-        String compraId = objectMapper.readTree(pagoOkRes.getResponse().getContentAsString()).get("compraId").asText();
+        JsonNode pagoOkJson = objectMapper.readTree(pagoOkRes.getResponse().getContentAsString());
+        String pagoOkId = pagoOkJson.get("id").asText();
+        String compraId = pagoOkJson.get("compraId").asText();
+
+        // Consistencia de compraId entre POST /pagos y GET /pagos/:id
+        mockMvc.perform(get("/pagos/{id}", pagoOkId)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("aprobado"))
+                .andExpect(jsonPath("$.compraId").value(compraId));
 
         mockMvc.perform(get("/compras/{id}", compraId)
                         .header("Authorization", "Bearer " + tokenCliente))
@@ -418,7 +499,12 @@ class BackendIntegrationTest {
                 .orElseThrow();
         assertThat(FechaColombia.aPesos(pagoReembolso.getValor())).isEqualTo(81000L);
 
-        // Segunda cancelación -> 409 NO_CANCELABLE
+        // Segunda cotización y segunda cancelación -> 409 NO_CANCELABLE
+        mockMvc.perform(get("/compras/{id}/reembolso", compraId)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("NO_CANCELABLE"));
+
         mockMvc.perform(post("/compras/{id}/cancelar", compraId)
                         .header("Authorization", "Bearer " + tokenCliente))
                 .andExpect(status().isConflict())
@@ -488,6 +574,293 @@ class BackendIntegrationTest {
                         .header("Authorization", "Bearer " + tokenCliente))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].estado").value("cancelada"));
+
+        // 8. Reembolso intermedio 50% (entre 2h y 24h)
+        OffsetDateTime salida50 = FechaColombia.ahora().plusHours(12);
+        MvcResult viaje50Res = mockMvc.perform(post("/admin/viajes")
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "rutaId", rutaId,
+                                "fecha", FechaColombia.aFechaLocal(salida50).toString(),
+                                "hora", salida50.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
+                                "busId", bus1Id,
+                                "conductorId", cond1Id
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String viaje50Id = objectMapper.readTree(viaje50Res.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult res50 = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenCliente)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("viajeId", viaje50Id, "sillas", List.of(5)))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String res50Id = objectMapper.readTree(res50.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult pago50Res = mockMvc.perform(post("/pagos")
+                        .header("Authorization", "Bearer " + tokenCliente)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "reservaId", res50Id,
+                                "pasajeros", List.of(Map.of(
+                                        "silla", 5,
+                                        "nombre", "Sowil Vargas",
+                                        "documento", "1090000001"
+                                )),
+                                "metodo", "tarjeta",
+                                "tarjeta", Map.of(
+                                        "numero", "4111111111111111",
+                                        "nombre", "Sowil Vargas",
+                                        "vence", "12/28",
+                                        "cvv", "123",
+                                        "cuotas", 1
+                                )
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.estado").value("aprobado"))
+                .andReturn();
+        JsonNode pago50Json = objectMapper.readTree(pago50Res.getResponse().getContentAsString());
+        String pago50Id = pago50Json.get("id").asText();
+        String compra50Id = pago50Json.get("compraId").asText();
+
+        mockMvc.perform(get("/pagos/{id}", pago50Id)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.compraId").value(compra50Id));
+
+        mockMvc.perform(get("/compras/{id}/reembolso", compra50Id)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.porcentaje").value(50))
+                .andExpect(jsonPath("$.valor").value(22500));
+
+        mockMvc.perform(post("/compras/{id}/cancelar", compra50Id)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("cancelada"))
+                .andExpect(jsonPath("$.reembolso.porcentaje").value(50))
+                .andExpect(jsonPath("$.reembolso.valor").value(22500));
+
+        Compra compra50 = compraRepository.findByCodigoCompra(compra50Id).orElseThrow();
+        List<Cancelacion> cancelaciones50 = cancelacionRepository.findByCompraId(compra50.getIdCompra());
+        assertThat(cancelaciones50).hasSize(1);
+        assertThat(cancelaciones50.get(0).getPorcentajeReembolso()).isEqualTo(50);
+        Pago pagoReembolso50 = pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                        compra50.getIdCompra(), TipoPago.REEMBOLSO, com.transporte.pagos.domain.EstadoPago.APROBADO)
+                .orElseThrow();
+        assertThat(FechaColombia.aPesos(pagoReembolso50.getValor())).isEqualTo(22500L);
+
+        // 9. 409 NO_CANCELABLE para viaje que ya salió + filtro=pasados
+        String busPasadoId = crearBus(tokenAdmin, "7" + tag, "PAS-" + tag, 20);
+        String condPasadoId = crearConductor(tokenAdmin, "Elena", "Pasado" + tag, "C2");
+        OffsetDateTime salidaPasado = FechaColombia.ahora().plusHours(5);
+        MvcResult viajePasadoRes = mockMvc.perform(post("/admin/viajes")
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "rutaId", rutaId,
+                                "fecha", FechaColombia.aFechaLocal(salidaPasado).toString(),
+                                "hora", salidaPasado.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")),
+                                "busId", busPasadoId,
+                                "conductorId", condPasadoId
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String viajePasadoId = objectMapper.readTree(viajePasadoRes.getResponse().getContentAsString())
+                .get("id").asText();
+
+        MvcResult resPasado = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenCliente)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("viajeId", viajePasadoId, "sillas", List.of(1)))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String resPasadoId = objectMapper.readTree(resPasado.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult pagoPasadoRes = mockMvc.perform(post("/pagos")
+                        .header("Authorization", "Bearer " + tokenCliente)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "reservaId", resPasadoId,
+                                "pasajeros", List.of(Map.of(
+                                        "silla", 1,
+                                        "nombre", "Sowil Vargas",
+                                        "documento", "1090000001"
+                                )),
+                                "metodo", "tarjeta",
+                                "tarjeta", Map.of(
+                                        "numero", "4111111111111111",
+                                        "nombre", "Sowil Vargas",
+                                        "vence", "12/28",
+                                        "cvv", "123",
+                                        "cuotas", 1
+                                )
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String compraPasadaId = objectMapper.readTree(pagoPasadoRes.getResponse().getContentAsString())
+                .get("compraId").asText();
+
+        Viaje viajePasadoEntity = viajeRepository.findById(Integer.valueOf(viajePasadoId)).orElseThrow();
+        viajePasadoEntity.setFechaSalida(FechaColombia.ahora().minusHours(3));
+        viajePasadoEntity.setFechaLlegada(FechaColombia.ahora().minusMinutes(30));
+        viajeRepository.saveAndFlush(viajePasadoEntity);
+
+        mockMvc.perform(get("/compras/{id}/reembolso", compraPasadaId)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("NO_CANCELABLE"));
+
+        mockMvc.perform(post("/compras/{id}/cancelar", compraPasadaId)
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("NO_CANCELABLE"));
+
+        MvcResult pasadosRes = mockMvc.perform(get("/compras").param("filtro", "pasados")
+                        .header("Authorization", "Bearer " + tokenCliente))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(pasadosRes.getResponse().getContentAsString()).contains(compraPasadaId);
+
+        // Desactivar ruta temporal de prueba para mantener limpio GET /ciudades y GET /rutas
+        mockMvc.perform(put("/admin/rutas/{id}", rutaId)
+                        .header("Authorization", "Bearer " + tokenAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "origen", orig,
+                                "destino", dest,
+                                "duracionMin", 150,
+                                "precio", 45000,
+                                "activa", false
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activa").value(false));
+    }
+
+    @Test
+    void flujoCompletoAutenticacion() throws Exception {
+        String tag = String.valueOf(System.nanoTime() % 1_000_000L);
+        String correo = "auth" + tag + "@kamino.test";
+        String documento = "88" + tag;
+
+        // 1. Registro exitoso -> 201 + sesión
+        MvcResult regRes = mockMvc.perform(post("/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "nombres", "Laura",
+                                "apellidos", "Torres",
+                                "tipoDocumento", "CC",
+                                "numeroDocumento", documento,
+                                "correo", correo,
+                                "celular", "3101234567",
+                                "contrasena", "ClaveInicial1",
+                                "aceptaTerminos", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").isString())
+                .andExpect(jsonPath("$.usuario.correo").value(correo))
+                .andExpect(jsonPath("$.usuario.rol").value("cliente"))
+                .andReturn();
+        String token = objectMapper.readTree(regRes.getResponse().getContentAsString()).get("token").asText();
+
+        // 2. Correo duplicado -> 409 CORREO_REGISTRADO
+        mockMvc.perform(post("/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "nombres", "Laura",
+                                "apellidos", "Torres",
+                                "tipoDocumento", "CC",
+                                "numeroDocumento", "77" + tag,
+                                "correo", correo,
+                                "celular", "3101234567",
+                                "contrasena", "ClaveInicial1",
+                                "aceptaTerminos", true
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("CORREO_REGISTRADO"));
+
+        // 3. GET /auth/yo autenticado y sin autenticar
+        mockMvc.perform(get("/auth/yo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correo").value(correo))
+                .andExpect(jsonPath("$.rol").value("cliente"));
+
+        mockMvc.perform(get("/auth/yo"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+
+        Set<Integer> tokensAntes = tokenRecuperacionRepository.findAll().stream()
+                .map(TokenRecuperacion::getIdToken)
+                .collect(Collectors.toSet());
+
+        // 4. POST /auth/recuperar -> 202 (para correo existente y no existente)
+        mockMvc.perform(post("/auth/recuperar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("correo", correo))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.correoEnmascarado").isString())
+                .andExpect(jsonPath("$.venceEnMinutos").value(30));
+
+        mockMvc.perform(post("/auth/recuperar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("correo", "inexistente" + tag + "@kamino.test"))))
+                .andExpect(status().isAccepted());
+
+        TokenRecuperacion tokenRegistro = tokenRecuperacionRepository.findAll().stream()
+                .filter(t -> !tokensAntes.contains(t.getIdToken()) && Boolean.FALSE.equals(t.getUsado()))
+                .findFirst()
+                .orElseThrow();
+        String tokenRec = tokenRegistro.getToken();
+
+        // 5. POST /auth/restablecer -> 200 + nueva contraseña funciona en login
+        mockMvc.perform(post("/auth/restablecer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("token", tokenRec, "contrasena", "NuevaClave2026"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isString())
+                .andExpect(jsonPath("$.usuario.correo").value(correo));
+
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("correo", correo, "contrasena", "NuevaClave2026"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isString());
+
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("correo", correo, "contrasena", "ClaveInicial1"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("CREDENCIALES_INVALIDAS"));
+
+        // 6. Token ya usado -> 410 ENLACE_VENCIDO
+        mockMvc.perform(post("/auth/restablecer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("token", tokenRec, "contrasena", "OtraClave2026"))))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.codigo").value("ENLACE_VENCIDO"));
+
+        // 7. Token expirado -> 410 ENLACE_VENCIDO
+        TokenRecuperacion vencido = tokenRecuperacionRepository.findByToken(tokenRec).orElseThrow();
+        vencido.setUsado(Boolean.FALSE);
+        vencido.setExpiraEn(FechaColombia.ahora().minusMinutes(5));
+        tokenRecuperacionRepository.saveAndFlush(vencido);
+
+        mockMvc.perform(post("/auth/restablecer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("token", tokenRec, "contrasena", "OtraClave2026"))))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.codigo").value("ENLACE_VENCIDO"));
+
+        // 8. Google dev fallback ("simulada" sin GOOGLE_CLIENT_ID)
+        mockMvc.perform(post("/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("credencial", "simulada"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isString())
+                .andExpect(jsonPath("$.usuario.correo").value("google@kamino.test"));
     }
 
     private String login(String correo, String contrasena) throws Exception {
