@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router'
 import { compraApi } from '@/api/compra'
 import { leerErrorApi } from '@/api/client'
@@ -14,11 +14,16 @@ import { TiqueteViaje } from '../componentes/TiqueteViaje'
 
 export function PagoAprobado() {
   const { compraId = '' } = useParams()
+  const queryClient = useQueryClient()
   const limpiar = useCompraStore((s) => s.limpiar)
   const compra = useQuery({ queryKey: ['compras', compraId], queryFn: () => compraApi.obtenerCompra(compraId) })
 
-  // La compra terminó: ya no hay reserva en curso.
-  useEffect(() => limpiar(), [limpiar])
+  // La compra terminó: ya no hay reserva en curso y refrescamos tiquetes/sillas libres.
+  useEffect(() => {
+    limpiar()
+    void queryClient.invalidateQueries({ queryKey: ['compras', 'lista'] })
+    void queryClient.invalidateQueries({ queryKey: ['viajes'] })
+  }, [limpiar, queryClient])
 
   if (compra.isPending) return <CargandoPagina texto="Cargando tus tiquetes…" />
   if (compra.isError) {

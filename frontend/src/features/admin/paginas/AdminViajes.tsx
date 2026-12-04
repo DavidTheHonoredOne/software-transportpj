@@ -12,7 +12,7 @@ import { formatearDuracion, formatearFechaLarga, formatearHora, hoyIso } from '@
 import type { DetallesCruce, ViajeAdmin } from '@/types'
 import {
   esDetallesCruce,
-  minutosDesdeMedianoche,
+  intervaloViajeMinutos,
   seSolapan,
   useBusesAdmin,
   useConductoresAdmin,
@@ -57,8 +57,7 @@ function BarraPista({
       </p>
       <div className="relative h-11 overflow-hidden rounded-campo bg-fondo border border-borde/70">
         {viajes.map((v) => {
-          const ini = minutosDesdeMedianoche(v.salida)
-          const fin = minutosDesdeMedianoche(v.llegada)
+          const { inicio: ini, fin } = intervaloViajeMinutos(v.salida, v.llegada)
           const left = posPorcentaje(ini)
           const width = Math.max(4, posPorcentaje(fin) - left)
           return (
@@ -147,26 +146,18 @@ export function AdminViajes() {
 
   const cruceVisualBus = useMemo(() => {
     if (!intervaloPropuesto) return false
-    return viajesBus.some((v) =>
-      seSolapan(
-        minutosDesdeMedianoche(v.salida),
-        minutosDesdeMedianoche(v.llegada),
-        intervaloPropuesto.inicio,
-        intervaloPropuesto.fin,
-      ),
-    )
+    return viajesBus.some((v) => {
+      const { inicio, fin } = intervaloViajeMinutos(v.salida, v.llegada)
+      return seSolapan(inicio, fin, intervaloPropuesto.inicio, intervaloPropuesto.fin)
+    })
   }, [viajesBus, intervaloPropuesto])
 
   const cruceVisualConductor = useMemo(() => {
     if (!intervaloPropuesto) return false
-    return viajesConductor.some((v) =>
-      seSolapan(
-        minutosDesdeMedianoche(v.salida),
-        minutosDesdeMedianoche(v.llegada),
-        intervaloPropuesto.inicio,
-        intervaloPropuesto.fin,
-      ),
-    )
+    return viajesConductor.some((v) => {
+      const { inicio, fin } = intervaloViajeMinutos(v.salida, v.llegada)
+      return seSolapan(inicio, fin, intervaloPropuesto.inicio, intervaloPropuesto.fin)
+    })
   }, [viajesConductor, intervaloPropuesto])
 
   const enviar = async (e: FormEvent) => {

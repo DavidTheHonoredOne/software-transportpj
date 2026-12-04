@@ -1,14 +1,14 @@
-import { Navigate, Outlet, useLocation } from 'react-router'
+import { Outlet } from 'react-router'
+import { CargandoPagina } from '@/components/CargandoPagina'
 import { useEstaAutenticado, useSesionStore } from '@/store/sesionStore'
+import { IrAIngresar } from './IrAIngresar'
 
 /** Regla 1: solo usuarios registrados compran o cancelan. Sin sesión → login. */
 export function RequiereSesion() {
   const autenticado = useEstaAutenticado()
-  const salioVoluntariamente = useSesionStore((s) => s.salioVoluntariamente)
-  const location = useLocation()
-  if (!autenticado) {
-    if (salioVoluntariamente) return <Navigate to="/" replace />
-    return <Navigate to="/ingresar" replace state={{ desde: location.pathname + location.search }} />
-  }
+  const verificada = useSesionStore((s) => s.verificada)
+
+  if (!autenticado) return <IrAIngresar />
+  if (!verificada) return <CargandoPagina />
   return <Outlet />
 }

@@ -31,10 +31,15 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   // Si quedó una reserva de otro viaje (compra abandonada), se libera.
   useEffect(() => {
     if (reservaGuardada && reservaGuardada.viajeId !== viajeId) {
-      compraApi.liberar(reservaGuardada.id).catch(() => undefined)
+      compraApi
+        .liberar(reservaGuardada.id)
+        .catch(() => undefined)
+        .finally(() => {
+          void queryClient.invalidateQueries({ queryKey: ['viajes'] })
+        })
       limpiar()
     }
-  }, [reservaGuardada, viajeId, limpiar])
+  }, [reservaGuardada, viajeId, limpiar, queryClient])
 
   // Al recargar la página se confirma con el servidor que la reserva sigue activa.
   const verificacion = useQuery({
@@ -46,6 +51,9 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   })
 
   const refrescarMapa = () => queryClient.invalidateQueries({ queryKey: claveMapa(viajeId) })
+  const refrescarDisponibilidad = () => {
+    void queryClient.invalidateQueries({ queryKey: ['viajes'] })
+  }
 
   const mutacion = useMutation({
     mutationFn: async (sillas: number[]) => {
@@ -61,7 +69,8 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
       if (nueva) guardarReserva(nueva)
       else limpiar()
       onSillasCambiaron(nueva?.sillas ?? [])
-      refrescarMapa()
+      void refrescarMapa()
+      refrescarDisponibilidad()
     },
     onError: (e) => {
       const error = leerErrorApi(e)
@@ -100,9 +109,13 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   }
 
   /** El usuario abandona la compra: liberar las sillas para otros. */
-  const abandonar = () => {
-    if (reserva) compraApi.liberar(reserva.id).catch(() => undefined)
+  const abandonar = async () => {
+    const idReserva = reserva?.id
     limpiar()
+    if (idReserva) {
+      await compraApi.liberar(idReserva).catch(() => undefined)
+      refrescarDisponibilidad()
+    }
   }
 
   return {

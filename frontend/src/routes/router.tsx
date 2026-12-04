@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from 'react-router'
 import { DisenoPrincipal } from '@/components/layout/DisenoPrincipal'
+import { RaizSesion } from './IrAIngresar'
 import { RequiereSesion } from './RequiereSesion'
 import { RequiereAdmin } from './RequiereAdmin'
 import { SoloInvitados } from './SoloInvitados'
@@ -19,41 +20,46 @@ import { MisTiquetes } from '@/features/tiquetes/paginas/MisTiquetes'
 import { DetalleCompra } from '@/features/tiquetes/paginas/DetalleCompra'
 
 export const router = createBrowserRouter([
-  // Ingresar y Crear cuenta: pantalla dividida, sin encabezado.
   {
-    element: <SoloInvitados />,
+    element: <RaizSesion />,
     children: [
-      { path: '/ingresar', element: <Ingresar /> },
-      { path: '/registro', element: <Registro /> },
-    ],
-  },
-  {
-    element: <DisenoPrincipal />,
-    children: [
-      { index: true, element: <Inicio /> },
-      { path: '/viajes', element: <Resultados /> },
-      { path: '/recuperar', element: <RecuperarContrasena /> },
+      // Ingresar y Crear cuenta: pantalla dividida, sin encabezado.
       {
-        element: <RequiereSesion />,
+        element: <SoloInvitados />,
         children: [
-          { path: '/compra/:viajeId', element: <SillasPasajeros /> },
-          { path: '/compra/:viajeId/pago', element: <Pago /> },
-          { path: '/compra/confirmacion/:compraId', element: <PagoAprobado /> },
-          { path: '/mis-tiquetes', element: <MisTiquetes /> },
-          { path: '/mis-tiquetes/:compraId', element: <DetalleCompra /> },
+          { path: '/ingresar', element: <Ingresar /> },
+          { path: '/registro', element: <Registro /> },
         ],
       },
-      { path: '*', element: <NoEncontrado /> },
-    ],
-  },
-  {
-    path: '/admin',
-    element: <RequiereAdmin />,
-    children: [
-      { index: true, element: <Navigate to="/admin/rutas" replace /> },
-      { path: 'rutas', element: <AdminRutas /> },
-      { path: 'viajes', element: <AdminViajes /> },
-      { path: 'flota', element: <AdminFlota /> },
+      {
+        element: <DisenoPrincipal />,
+        children: [
+          { index: true, element: <Inicio /> },
+          { path: '/viajes', element: <Resultados /> },
+          { path: '/recuperar', element: <RecuperarContrasena /> },
+          {
+            element: <RequiereSesion />,
+            children: [
+              { path: '/compra/:viajeId', element: <SillasPasajeros /> },
+              { path: '/compra/:viajeId/pago', element: <Pago /> },
+              { path: '/compra/confirmacion/:compraId', element: <PagoAprobado /> },
+              { path: '/mis-tiquetes', element: <MisTiquetes /> },
+              { path: '/mis-tiquetes/:compraId', element: <DetalleCompra /> },
+            ],
+          },
+          { path: '*', element: <NoEncontrado /> },
+        ],
+      },
+      {
+        path: '/admin',
+        element: <RequiereAdmin />,
+        children: [
+          { index: true, element: <Navigate to="/admin/rutas" replace /> },
+          { path: 'rutas', element: <AdminRutas /> },
+          { path: 'viajes', element: <AdminViajes /> },
+          { path: 'flota', element: <AdminFlota /> },
+        ],
+      },
     ],
   },
 ])

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
-import { dayjs } from '@/lib/fechas'
+import { enBogota } from '@/lib/fechas'
 import type {
   BusDatos,
   ConductorDatos,
@@ -140,8 +140,16 @@ export function esDetallesCruce(detalles: unknown): detalles is DetallesCruce {
 }
 
 export function minutosDesdeMedianoche(iso: string): number {
-  const d = dayjs(iso)
+  const d = enBogota(iso)
   return d.hour() * 60 + d.minute()
+}
+
+export function intervaloViajeMinutos(salidaIso: string, llegadaIso: string): { inicio: number; fin: number } {
+  const salida = enBogota(salidaIso)
+  const llegada = enBogota(llegadaIso)
+  const inicio = salida.hour() * 60 + salida.minute()
+  const duracion = Math.max(0, llegada.diff(salida, 'minute'))
+  return { inicio, fin: inicio + duracion }
 }
 
 export function seSolapan(aInicio: number, aFin: number, bInicio: number, bFin: number): boolean {
