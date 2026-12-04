@@ -4,15 +4,15 @@ services:
     container_name: kamino-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME:-transporte_intermunicipal}
-      POSTGRES_USER: ${DB_USER:-transporte_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-transporte_pass}
+      POSTGRES_DB: ${DB_NAME:-transportpj}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-transporte_user} -d ${DB_NAME:-transporte_intermunicipal}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-transportpj}"]
       interval: 5s
       timeout: 5s
       retries: 5

@@ -18,8 +18,8 @@ public class Cancelacion {
     @JoinColumn(name = "id_tiquete", nullable = false, unique = true)
     private Tiquete tiquete;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "id_pago", unique = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_pago")
     private Pago pago;
 
     @Column(name = "fecha_hora", nullable = false)
