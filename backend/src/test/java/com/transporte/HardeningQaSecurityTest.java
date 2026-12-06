@@ -12,12 +12,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.FechaColombia;
+import com.transporte.common.idempotency.IdempotencyCleanupScheduler;
+import com.transporte.common.idempotency.IdempotencyFilter;
+import com.transporte.common.idempotency.IdempotencyService;
+import com.transporte.logistica.domain.EstadoSilla;
+import com.transporte.logistica.domain.Silla;
+import com.transporte.logistica.domain.Viaje;
+import com.transporte.logistica.repository.SillaRepository;
+import com.transporte.logistica.repository.ViajeRepository;
+import com.transporte.reservas.service.ExpiracionReservasService;
+import com.transporte.usuarios.domain.RolUsuario;
 import com.transporte.usuarios.domain.TokenRecuperacion;
 import com.transporte.usuarios.repository.TokenRecuperacionRepository;
+import com.transporte.usuarios.security.UsuarioAutenticado;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.servlet.FilterChain;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -31,6 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.crypto.SecretKey;
@@ -41,8 +57,15 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -63,6 +86,30 @@ class HardeningQaSecurityTest {
 
     @Autowired
     private TokenRecuperacionRepository tokenRecuperacionRepository;
+
+    @Autowired
+    private ViajeRepository viajeRepository;
+
+    @Autowired
+    private SillaRepository sillaRepository;
+
+    @Autowired
+    private ExpiracionReservasService expiracionReservasService;
+
+    @Autowired
+    private IdempotencyCleanupScheduler idempotencyCleanupScheduler;
+
+    @Autowired
+    private IdempotencyFilter idempotencyFilter;
+
+    @Autowired
+    private IdempotencyService idempotencyService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Value("${app.jwt.secret}")
     private String jwtSecret;
@@ -919,6 +966,537 @@ class HardeningQaSecurityTest {
                 "SELECT COUNT(*) FROM silla WHERE id_viaje = ? AND estado = 'LIBRE'", Integer.class, idViajeInt);
         assertThat(libresDespuesCancelar).isEqualTo(libresAntesCancelar + 2);
         assertThat(realesDespuesCancelar).isEqualTo(libresAntesCancelar + 2);
+    }
+
+    // ========================================================================
+    // 5. Regresiones adversarias: límite 64 KB, Idempotency-Key inválida,
+    //    concurrencia con misma llave, lease/liberación, caché L1 y limpieza por lotes
+    // ========================================================================
+
+    @Test
+    void rechazaPayloadMayorA64KbConYSinContentLengthYValidaCabeceraIdempotencyKey() throws Exception {
+        String tokenAdmin = login("admin@kamino.test", "Admin1234");
+        String tokenUser = registrarUsuario("lim64");
+        ViajeAislado viaje = crearViajeAislado(tokenAdmin, 16, FechaColombia.hoy().plusDays(40), "07:30");
+
+        String relleno = "A".repeat(70_000);
+        byte[] payloadGrande = ("{\"viajeId\":\"" + viaje.viajeId() + "\",\"sillas\":[1],\"basura\":\""
+                + relleno + "\"}").getBytes(StandardCharsets.UTF_8);
+        assertThat(payloadGrande.length).isGreaterThan(65_536);
+
+        // 1. Payload > 64 KB con Content-Length explícito -> 413 CARGA_DEMASIADO_GRANDE
+        String keyConLength = "big-cl-" + UUID.randomUUID();
+        mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyConLength)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payloadGrande))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.codigo").value("CARGA_DEMASIADO_GRANDE"))
+                .andExpect(jsonPath("$.mensaje").value("El cuerpo de la solicitud supera el tamaño máximo permitido."))
+                .andExpect(jsonPath("$.detalles").isMap())
+                .andExpect(jsonPath("$.detalles").isEmpty());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, keyConLength))
+                .isZero();
+
+        // 2. Payload > 64 KB sin Content-Length (Content-Length = -1 / Transfer-Encoding: chunked) -> 413
+        String keyChunked = "big-ch-" + UUID.randomUUID();
+        mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyChunked)
+                        .header("Transfer-Encoding", "chunked")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .with(req -> {
+                            MockHttpServletRequest chunked = new MockHttpServletRequest(
+                                    req.getMethod(), req.getRequestURI()) {
+                                @Override
+                                public int getContentLength() {
+                                    return -1;
+                                }
+
+                                @Override
+                                public long getContentLengthLong() {
+                                    return -1L;
+                                }
+                            };
+                            req.getHeaderNames().asIterator().forEachRemaining(name ->
+                                    req.getHeaders(name).asIterator().forEachRemaining(
+                                            val -> chunked.addHeader(name, val)));
+                            chunked.setContentType(req.getContentType());
+                            chunked.setContent(payloadGrande);
+                            return chunked;
+                        }))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.codigo").value("CARGA_DEMASIADO_GRANDE"))
+                .andExpect(jsonPath("$.mensaje").value("El cuerpo de la solicitud supera el tamaño máximo permitido."))
+                .andExpect(jsonPath("$.detalles").isMap())
+                .andExpect(jsonPath("$.detalles").isEmpty());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, keyChunked))
+                .isZero();
+
+        // 3. Usuario no autenticado deja pasar a Spring Security (401) sin leer el body grande
+        mockMvc.perform(post("/reservas")
+                        .header("Idempotency-Key", "sin-auth-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payloadGrande))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+
+        // 4. Idempotency-Key inválida vía MockMvc: vacía, espacios, > 128 chars y control permitido por firewall (\t)
+        String bodyValido = json(Map.of("viajeId", viaje.viajeId(), "sillas", List.of(1)));
+        for (String claveInvalida : List.of(
+                "",
+                "     ",
+                "k".repeat(129),
+                "clave\tcon\ttab"
+        )) {
+            assertBadRequestSinFugas(mockMvc.perform(post("/reservas")
+                    .header("Authorization", "Bearer " + tokenUser)
+                    .header("Idempotency-Key", claveInvalida)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(bodyValido)));
+        }
+
+        // 5. Caracteres de control bloqueados por StrictHttpFirewall (\r\n, \n, \0):
+        //    verificar también directamente en IdempotencyFilter sin depender solo del firewall externo
+        UsuarioAutenticado authMock = new UsuarioAutenticado(1, "cliente@kamino.test", RolUsuario.CLIENTE);
+        for (String claveControl : List.of("clave-mala\r\n", "clave\ninyectada", "clave\u0000control")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/reservas");
+            req.addHeader(IdempotencyFilter.HEADER_KEY, claveControl);
+            req.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            req.setContent(bodyValido.getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            AtomicBoolean cadenaInvocada = new AtomicBoolean(false);
+            FilterChain chain = (r, s) -> cadenaInvocada.set(true);
+
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(authMock, null, List.of()));
+            try {
+                idempotencyFilter.doFilter(req, res, chain);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+
+            assertThat(cadenaInvocada.get()).isFalse();
+            assertThat(res.getStatus()).isEqualTo(400);
+            JsonNode err = objectMapper.readTree(res.getContentAsString());
+            assertThat(err.get("codigo").asText()).isEqualTo("DATOS_INVALIDOS");
+            assertThat(err.get("mensaje").isTextual()).isTrue();
+            assertThat(err.get("detalles").isObject()).isTrue();
+            assertSinFugas(res.getContentAsString());
+        }
+    }
+
+    @Test
+    void cincoHilosConcurrentesMismaIdempotencyKeyEnReservasYPagosCeroErrores500() throws Exception {
+        String tokenAdmin = login("admin@kamino.test", "Admin1234");
+        String tokenUser = registrarUsuario("idempConc");
+        ViajeAislado viaje = crearViajeAislado(tokenAdmin, 16, FechaColombia.hoy().plusDays(41), "08:45");
+        Integer idViajeInt = Integer.valueOf(viaje.viajeId());
+
+        // A) 5 hilos concurrentes con la MISMA Idempotency-Key en POST /reservas
+        String keyReserva = "conc-res-" + UUID.randomUUID();
+        String bodyReserva = json(Map.of("viajeId", viaje.viajeId(), "sillas", List.of(1)));
+
+        List<MvcResult> resultadosReserva = ejecutarEnParalelo(5, () -> mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyReserva)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyReserva))
+                .andReturn());
+
+        int ganadoresReserva = 0;
+        int replaysReserva = 0;
+        int enProgresoReserva = 0;
+        String bodyGanadorReserva = null;
+
+        for (MvcResult res : resultadosReserva) {
+            int status = res.getResponse().getStatus();
+            assertThat(status).isNotEqualTo(500);
+            if (status == 201) {
+                if ("true".equals(res.getResponse().getHeader("Idempotency-Replayed"))) {
+                    replaysReserva++;
+                } else {
+                    ganadoresReserva++;
+                    bodyGanadorReserva = res.getResponse().getContentAsString();
+                }
+            } else if (status == 409) {
+                JsonNode err = objectMapper.readTree(res.getResponse().getContentAsString());
+                assertThat(err.get("codigo").asText()).isEqualTo("IDEMPOTENCIA_EN_PROGRESO");
+                assertThat(res.getResponse().getHeader("Retry-After")).isEqualTo("1");
+                enProgresoReserva++;
+            } else {
+                throw new AssertionError("Status inesperado en concurrencia de idempotencia /reservas: "
+                        + status + " -> " + res.getResponse().getContentAsString());
+            }
+        }
+
+        assertThat(ganadoresReserva).isEqualTo(1);
+        assertThat(ganadoresReserva + replaysReserva + enProgresoReserva).isEqualTo(5);
+        assertThat(bodyGanadorReserva).isNotNull();
+
+        for (MvcResult res : resultadosReserva) {
+            if (res.getResponse().getStatus() == 201) {
+                assertThat(res.getResponse().getContentAsString()).isEqualTo(bodyGanadorReserva);
+            }
+        }
+
+        Integer comprasCreadas = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM compra WHERE id_viaje = ?", Integer.class, idViajeInt);
+        assertThat(comprasCreadas).isEqualTo(1);
+
+        // Reintento posterior siempre reproduce exactamente la respuesta ganadora
+        MvcResult replayFinalReserva = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyReserva)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyReserva))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Idempotency-Replayed", "true"))
+                .andReturn();
+        assertThat(replayFinalReserva.getResponse().getContentAsString()).isEqualTo(bodyGanadorReserva);
+
+        // B) 5 hilos concurrentes con la MISMA Idempotency-Key en POST /pagos
+        String reservaId = objectMapper.readTree(bodyGanadorReserva).get("id").asText();
+        String keyPago = "conc-pag-" + UUID.randomUUID();
+        String bodyPago = json(Map.of(
+                "reservaId", reservaId,
+                "pasajeros", List.of(Map.of("silla", 1, "nombre", "Pasajero Paralelo", "documento", "1098123456")),
+                "metodo", "tarjeta",
+                "tarjeta", tarjetaAprobada()
+        ));
+
+        List<MvcResult> resultadosPago = ejecutarEnParalelo(5, () -> mockMvc.perform(post("/pagos")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyPago)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyPago))
+                .andReturn());
+
+        int ganadoresPago = 0;
+        int replaysPago = 0;
+        int enProgresoPago = 0;
+        String bodyGanadorPago = null;
+
+        for (MvcResult res : resultadosPago) {
+            int status = res.getResponse().getStatus();
+            assertThat(status).isNotEqualTo(500);
+            if (status == 201) {
+                if ("true".equals(res.getResponse().getHeader("Idempotency-Replayed"))) {
+                    replaysPago++;
+                } else {
+                    ganadoresPago++;
+                    bodyGanadorPago = res.getResponse().getContentAsString();
+                }
+            } else if (status == 409) {
+                JsonNode err = objectMapper.readTree(res.getResponse().getContentAsString());
+                assertThat(err.get("codigo").asText()).isEqualTo("IDEMPOTENCIA_EN_PROGRESO");
+                assertThat(res.getResponse().getHeader("Retry-After")).isEqualTo("1");
+                enProgresoPago++;
+            } else {
+                throw new AssertionError("Status inesperado en concurrencia de idempotencia /pagos: "
+                        + status + " -> " + res.getResponse().getContentAsString());
+            }
+        }
+
+        assertThat(ganadoresPago).isEqualTo(1);
+        assertThat(ganadoresPago + replaysPago + enProgresoPago).isEqualTo(5);
+        assertThat(bodyGanadorPago).isNotNull();
+        assertThat(objectMapper.readTree(bodyGanadorPago).get("estado").asText()).isEqualTo("aprobado");
+
+        for (MvcResult res : resultadosPago) {
+            if (res.getResponse().getStatus() == 201) {
+                assertThat(res.getResponse().getContentAsString()).isEqualTo(bodyGanadorPago);
+            }
+        }
+
+        Integer cobrosEnBd = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM pago WHERE id_compra = ? AND tipo = 'COBRO'",
+                Integer.class, Integer.valueOf(reservaId));
+        assertThat(cobrosEnBd).isEqualTo(1);
+
+        // Reintento posterior en POST /pagos siempre reproduce exactamente la respuesta ganadora
+        MvcResult replayFinalPago = mockMvc.perform(post("/pagos")
+                        .header("Authorization", "Bearer " + tokenUser)
+                        .header("Idempotency-Key", keyPago)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyPago))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Idempotency-Replayed", "true"))
+                .andReturn();
+        assertThat(replayFinalPago.getResponse().getContentAsString()).isEqualTo(bodyGanadorPago);
+    }
+
+    @Test
+    void permiteReintentoTrasVencimientoDeLeaseOLiberacionPorFalloYNoCachea403() throws Exception {
+        String tokenAdmin = login("admin@kamino.test", "Admin1234");
+        String tokenUserA = registrarUsuario("leaseA");
+        String tokenUserB = registrarUsuario("leaseB");
+        ViajeAislado viaje = crearViajeAislado(tokenAdmin, 16, FechaColombia.hoy().plusDays(42), "09:30");
+
+        Integer idUsuarioA = Integer.valueOf(objectMapper.readTree(mockMvc.perform(get("/auth/yo")
+                        .header("Authorization", "Bearer " + tokenUserA))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("id").asText());
+
+        // 1. Simular registro zombi en progreso (status_code = 0) cuyo lease de 2 min ya venció
+        String keyLease = "lease-" + UUID.randomUUID();
+        String bodyReserva = json(Map.of("viajeId", viaje.viajeId(), "sillas", List.of(1)));
+        OffsetDateTime ahora = FechaColombia.ahora();
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO idempotency_record
+                    (clave, id_usuario, metodo, ruta, request_hash, status_code, response_body, creado_en, expira_en)
+                VALUES (?, ?, 'POST', '/reservas', ?, 0, '', ?, ?)
+                """,
+                keyLease, idUsuarioA, "0".repeat(64), ahora.minusMinutes(5), ahora.minusMinutes(1)
+        );
+
+        // Al estar vencido el lease, el reintento debe reemplazarlo y completar exitosamente (201)
+        MvcResult r1 = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyLease)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyReserva))
+                .andExpect(status().isCreated())
+                .andExpect(header().doesNotExist("Idempotency-Replayed"))
+                .andReturn();
+
+        Integer statusGuardado = jdbcTemplate.queryForObject(
+                "SELECT status_code FROM idempotency_record WHERE clave = ?", Integer.class, keyLease);
+        assertThat(statusGuardado).isEqualTo(201);
+
+        // Y el reintento siguiente hace replay con la respuesta guardada
+        MvcResult r2 = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyLease)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyReserva))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Idempotency-Replayed", "true"))
+                .andReturn();
+        assertThat(r2.getResponse().getContentAsString()).isEqualTo(r1.getResponse().getContentAsString());
+
+        // 2. Liberación tras fallo simulado: reclamar -> liberarEnProgreso -> reintento inmediato exitoso
+        String keyLiberada = "lib-" + UUID.randomUUID();
+        IdempotencyService.ResultadoReclamo reclamoLiberado = idempotencyService.reclamar(
+                keyLiberada, idUsuarioA, "POST", "/reservas", "a".repeat(64));
+        assertThat(reclamoLiberado.idRecord()).isNotNull();
+        idempotencyService.liberarEnProgreso(reclamoLiberado.idRecord());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, keyLiberada))
+                .isZero();
+
+        MvcResult rLiberada = mockMvc.perform(post("/reservas")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyLiberada)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("viajeId", viaje.viajeId(), "sillas", List.of(2)))))
+                .andExpect(status().isCreated())
+                .andExpect(header().doesNotExist("Idempotency-Replayed"))
+                .andReturn();
+
+        // 3. Respuestas 403 NO se cachean y liberan el registro en progreso
+        String reservaIdActivaA = objectMapper.readTree(rLiberada.getResponse().getContentAsString()).get("id").asText();
+        MvcResult pagoA = mockMvc.perform(post("/pagos")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "reservaId", reservaIdActivaA,
+                                "pasajeros", List.of(Map.of("silla", 2, "nombre", "Titular Lease", "documento", "1098444555")),
+                                "metodo", "tarjeta",
+                                "tarjeta", tarjetaAprobada()
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String compraIdA = objectMapper.readTree(pagoA.getResponse().getContentAsString()).get("compraId").asText();
+
+        String key403 = "forb-" + UUID.randomUUID();
+        mockMvc.perform(post("/compras/{id}/cancelar", compraIdA)
+                        .header("Authorization", "Bearer " + tokenUserB)
+                        .header("Idempotency-Key", key403))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("SIN_PERMISO"));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, key403))
+                .isZero();
+
+        // 4. Ruta /compras/<260 chars>/cancelar con Idempotency-Key no desborda VARCHAR(255) ni devuelve 500
+        String keyRutaLarga = "long-" + UUID.randomUUID();
+        MvcResult resRutaLarga = mockMvc.perform(post("/compras/{id}/cancelar", "x".repeat(260))
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyRutaLarga))
+                .andReturn();
+        assertThat(resRutaLarga.getResponse().getStatus()).isNotEqualTo(500);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, keyRutaLarga))
+                .isZero();
+
+        // 5. POST /api/reservas/ con barra final (404) no envenena POST /api/reservas con la misma llave
+        String keyBarra = "slash-" + UUID.randomUUID();
+        String bodyBarra = json(Map.of("viajeId", viaje.viajeId(), "sillas", List.of(3)));
+        mockMvc.perform(post("/api/reservas/").contextPath("/api")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyBarra)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyBarra))
+                .andExpect(status().isNotFound());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave = ?", Integer.class, keyBarra))
+                .isZero();
+
+        mockMvc.perform(post("/api/reservas").contextPath("/api")
+                        .header("Authorization", "Bearer " + tokenUserA)
+                        .header("Idempotency-Key", keyBarra)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyBarra))
+                .andExpect(status().isCreated())
+                .andExpect(header().doesNotExist("Idempotency-Replayed"));
+    }
+
+    @Test
+    void sincronizarSillasLibresNoSeEnganaPorCacheL1DeHibernate() throws Exception {
+        String tokenAdmin = login("admin@kamino.test", "Admin1234");
+        int capacidadN = 16;
+        ViajeAislado viaje = crearViajeAislado(tokenAdmin, capacidadN, FechaColombia.hoy().plusDays(43), "10:15");
+        Integer idViaje = Integer.valueOf(viaje.viajeId());
+
+        TransactionTemplate txRequiresNew = new TransactionTemplate(transactionManager);
+        txRequiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // T1 carga Viaje con N sillas libres en su caché L1 de Hibernate
+        txRequiresNew.executeWithoutResult(statusT1 -> {
+            Viaje viajeEnL1 = viajeRepository.findById(idViaje).orElseThrow();
+            assertThat(viajeEnL1.getSillasLibres()).isEqualTo(capacidadN);
+
+            // T2 (transacción independiente) cambia silla 1 a RESERVADA y viaje.sillas_libres a N - 1 y hace commit
+            txRequiresNew.executeWithoutResult(statusT2 -> {
+                jdbcTemplate.update(
+                        "UPDATE silla SET estado = 'RESERVADA' WHERE id_viaje = ? AND num_silla = 1",
+                        idViaje);
+                jdbcTemplate.update(
+                        "UPDATE viaje SET sillas_libres = ? WHERE id_viaje = ?",
+                        capacidadN - 1, idViaje);
+            });
+
+            Integer sillasEnBdTrasT2 = jdbcTemplate.queryForObject(
+                    "SELECT sillas_libres FROM viaje WHERE id_viaje = ?", Integer.class, idViaje);
+            assertThat(sillasEnBdTrasT2).isEqualTo(capacidadN - 1);
+
+            // T1 vuelve a liberar silla 1 (sin flush manual) dejando el conteo real en N
+            // y llama a sincronizarSillasLibres con Viaje(sillasLibres=N) ya obsoleto en L1
+            Silla silla1 = sillaRepository.findByViajeAndNumSillaInForUpdate(idViaje, List.of(1)).get(0);
+            silla1.setEstado(EstadoSilla.LIBRE);
+
+            expiracionReservasService.sincronizarSillasLibres(idViaje);
+
+            // Confirma actualización en memoria y que clearAutomatically = false no desacopló entidades gestionadas
+            assertThat(viajeEnL1.getSillasLibres()).isEqualTo(capacidadN);
+            assertThat(entityManager.contains(viajeEnL1)).isTrue();
+            assertThat(entityManager.contains(silla1)).isTrue();
+        });
+
+        // Consulta fresca en PostgreSQL tras commit de T1 confirma exactamente N (no N - 1)
+        Integer sillasLibresFinal = jdbcTemplate.queryForObject(
+                "SELECT sillas_libres FROM viaje WHERE id_viaje = ?", Integer.class, idViaje);
+        Integer sillasRealesFinal = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM silla WHERE id_viaje = ? AND estado = 'LIBRE'", Integer.class, idViaje);
+        assertThat(sillasLibresFinal).isEqualTo(capacidadN);
+        assertThat(sillasRealesFinal).isEqualTo(capacidadN);
+    }
+
+    @Test
+    void limpiezaAutomaticaPorLotesEliminaSoloExpiradosYConservaVigentes() throws Exception {
+        String tokenUser = registrarUsuario("cleanup");
+        Integer idUsuario = Integer.valueOf(objectMapper.readTree(mockMvc.perform(get("/auth/yo")
+                        .header("Authorization", "Bearer " + tokenUser))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("id").asText());
+
+        String prefijo = "batch-" + tagCorto() + "-";
+        String prefijoExpirado = prefijo + "exp-";
+        String prefijoVigente = prefijo + "vig-";
+        OffsetDateTime ahora = FechaColombia.ahora();
+
+        int cantidadExpirados = 525; // > 500 para verificar limpieza en múltiples lotes
+        int cantidadVigentes = 3;
+
+        List<Object[]> loteExpirados = new ArrayList<>(cantidadExpirados);
+        for (int i = 0; i < cantidadExpirados; i++) {
+            loteExpirados.add(new Object[]{
+                    prefijoExpirado + i, idUsuario, "POST", "/reservas", "1".repeat(64),
+                    201, "{\"ok\":true}", ahora.minusHours(25), ahora.minusMinutes(5)
+            });
+        }
+        jdbcTemplate.batchUpdate(
+                """
+                INSERT INTO idempotency_record
+                    (clave, id_usuario, metodo, ruta, request_hash, status_code, response_body, creado_en, expira_en)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                loteExpirados
+        );
+
+        for (int i = 0; i < cantidadVigentes; i++) {
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO idempotency_record
+                        (clave, id_usuario, metodo, ruta, request_hash, status_code, response_body, creado_en, expira_en)
+                    VALUES (?, ?, 'POST', '/reservas', ?, 201, '{"ok":true}', ?, ?)
+                    """,
+                    prefijoVigente + i, idUsuario, "2".repeat(64), ahora, ahora.plusHours(12)
+            );
+        }
+
+        int eliminados = idempotencyCleanupScheduler.limpiarExpirados();
+        assertThat(eliminados).isGreaterThanOrEqualTo(cantidadExpirados);
+
+        Integer restantesExpirados = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave LIKE ?", Integer.class, prefijoExpirado + "%");
+        Integer restantesVigentes = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_record WHERE clave LIKE ?", Integer.class, prefijoVigente + "%");
+
+        assertThat(restantesExpirados).isZero();
+        assertThat(restantesVigentes).isEqualTo(cantidadVigentes);
+
+        jdbcTemplate.update("DELETE FROM idempotency_record WHERE clave LIKE ?", prefijoVigente + "%");
+    }
+
+    private List<MvcResult> ejecutarEnParalelo(int hilos, java.util.concurrent.Callable<MvcResult> tarea)
+            throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(hilos);
+        CountDownLatch listos = new CountDownLatch(hilos);
+        CountDownLatch disparo = new CountDownLatch(1);
+        List<Future<MvcResult>> futuros = new ArrayList<>(hilos);
+
+        for (int i = 0; i < hilos; i++) {
+            futuros.add(pool.submit(() -> {
+                listos.countDown();
+                disparo.await(5, TimeUnit.SECONDS);
+                return tarea.call();
+            }));
+        }
+
+        assertThat(listos.await(10, TimeUnit.SECONDS)).isTrue();
+        disparo.countDown();
+
+        List<MvcResult> resultados = new ArrayList<>(hilos);
+        try {
+            for (Future<MvcResult> f : futuros) {
+                resultados.add(f.get(20, TimeUnit.SECONDS));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return resultados;
     }
 
     // ========================================================================

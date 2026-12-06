@@ -44,9 +44,11 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
     @Transactional
     public void sincronizarSillasLibres(Integer idViaje) {
         viajeRepository.findByIdForUpdate(idViaje).ifPresent(viaje -> {
+            sillaRepository.flush();
             long libres = sillaRepository.countByViajeIdViajeAndEstado(idViaje, EstadoSilla.LIBRE);
-            viaje.setSillasLibres((int) libres);
-            viajeRepository.saveAndFlush(viaje);
+            int libresInt = Math.toIntExact(libres);
+            viajeRepository.actualizarSillasLibres(idViaje, libresInt);
+            viaje.setSillasLibres(libresInt);
         });
     }
 

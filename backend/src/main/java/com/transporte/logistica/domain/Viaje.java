@@ -3,8 +3,10 @@ package com.transporte.logistica.domain;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity
+@DynamicUpdate
 @Table(name = "viaje")
 public class Viaje {
 

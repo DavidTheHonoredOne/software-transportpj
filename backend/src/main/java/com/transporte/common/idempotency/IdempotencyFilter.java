@@ -2,6 +2,7 @@ package com.transporte.common.idempotency;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.ErrorResponse;
+import com.transporte.common.idempotency.IdempotencyService.ResultadoReclamo;
 import com.transporte.usuarios.security.UsuarioAutenticado;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -13,10 +14,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -31,10 +32,15 @@ import org.springframework.web.util.ContentCachingResponseWrapper;
 @Component
 public class IdempotencyFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(IdempotencyFilter.class);
+
     public static final String HEADER_KEY = "Idempotency-Key";
     public static final String HEADER_REPLAYED = "Idempotency-Replayed";
+    private static final String HEADER_RETRY_AFTER = "Retry-After";
+    private static final String JSON_UTF8_CONTENT_TYPE = "application/json;charset=UTF-8";
     private static final int MAX_KEY_LENGTH = 128;
-    private static final Pattern RUTA_CANCELAR = Pattern.compile("^/compras/[^/]+/cancelar$");
+    private static final int SC_UNPROCESSABLE_ENTITY = 422;
+    private static final Pattern RUTA_CANCELAR = Pattern.compile("^/compras/[^/]{1,100}/cancelar$");
 
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
@@ -67,35 +73,45 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             return;
         }
 
-        String clave = rawKey.trim();
-        if (clave.isEmpty() || clave.length() > MAX_KEY_LENGTH) {
-            escribirJson(
-                    response,
-                    HttpServletResponse.SC_BAD_REQUEST,
-                    objectMapper.writeValueAsString(ErrorResponse.of(
-                            "DATOS_INVALIDOS",
-                            "El encabezado Idempotency-Key debe tener entre 1 y 128 caracteres.",
-                            Map.of("Idempotency-Key", "Longitud inválida.")
-                    ))
-            );
-            return;
-        }
-
         UsuarioAutenticado usuario = obtenerUsuarioAutenticado();
         if (usuario == null) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        CachedBodyHttpServletRequest cachedRequest = new CachedBodyHttpServletRequest(request);
-        String requestHash = calcularHash(usuario.idUsuario(), HttpMethod.POST.name(), ruta, cachedRequest.getCachedBody());
+        if (contieneCaracterControl(rawKey)) {
+            escribirErrorKeyInvalida(response, "El encabezado no puede contener caracteres de control.");
+            return;
+        }
 
-        Optional<IdempotencyRecord> existenteOpt = idempotencyService.buscarVigente(
-                clave, usuario.idUsuario(), HttpMethod.POST.name(), ruta);
+        String clave = rawKey.trim();
+        if (clave.isEmpty() || clave.length() > MAX_KEY_LENGTH) {
+            escribirErrorKeyInvalida(response, "Debe tener entre 1 y 128 caracteres.");
+            return;
+        }
 
-        if (existenteOpt.isPresent()) {
-            IdempotencyRecord record = existenteOpt.get();
-            if (!record.getRequestHash().equals(requestHash)) {
+        CachedBodyHttpServletRequest cachedRequest;
+        try {
+            cachedRequest = new CachedBodyHttpServletRequest(request);
+        } catch (CachedBodyHttpServletRequest.PayloadTooLargeException ex) {
+            escribirJson(
+                    response,
+                    HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
+                    objectMapper.writeValueAsString(ErrorResponse.of(
+                            "CARGA_DEMASIADO_GRANDE",
+                            "El cuerpo de la solicitud supera el tamaño máximo permitido."
+                    ))
+            );
+            return;
+        }
+
+        String metodo = HttpMethod.POST.name();
+        String requestHash = calcularHash(usuario.idUsuario(), metodo, ruta, cachedRequest.getCachedBody());
+        ResultadoReclamo reclamo = idempotencyService.reclamar(
+                clave, usuario.idUsuario(), metodo, ruta, requestHash);
+
+        switch (reclamo.estado()) {
+            case CONFLICTO -> {
                 escribirJson(
                         response,
                         HttpServletResponse.SC_CONFLICT,
@@ -106,30 +122,97 @@ public class IdempotencyFilter extends OncePerRequestFilter {
                 );
                 return;
             }
-            response.setHeader(HEADER_REPLAYED, "true");
-            escribirJson(response, record.getStatusCode(), record.getResponseBody());
-            return;
+            case REPRODUCIR -> {
+                response.setHeader(HEADER_REPLAYED, "true");
+                escribirJson(response, reclamo.statusCode(), reclamo.responseBody());
+                return;
+            }
+            case EN_PROGRESO -> {
+                response.setHeader(HEADER_RETRY_AFTER, "1");
+                escribirJson(
+                        response,
+                        HttpServletResponse.SC_CONFLICT,
+                        objectMapper.writeValueAsString(ErrorResponse.of(
+                                "IDEMPOTENCIA_EN_PROGRESO",
+                                "Ya existe una solicitud en progreso con esta llave Idempotency-Key. Intenta nuevamente."
+                        ))
+                );
+                return;
+            }
+            case RECLAMADA -> {
+                // Continúa para ejecutar el controlador exactamente una vez.
+            }
         }
 
+        Long idRecord = reclamo.idRecord();
         ContentCachingResponseWrapper wrappedResponse = new ContentCachingResponseWrapper(response);
+        boolean finalizado = false;
+        boolean excepcionPropagada = false;
         try {
             filterChain.doFilter(cachedRequest, wrappedResponse);
             int status = wrappedResponse.getStatus();
-            if (status >= 200 && status < 500) {
+            if (esRespuestaCacheable(status)) {
                 String responseBody = new String(wrappedResponse.getContentAsByteArray(), StandardCharsets.UTF_8);
-                idempotencyService.guardar(
-                        clave,
-                        usuario.idUsuario(),
-                        HttpMethod.POST.name(),
-                        ruta,
-                        requestHash,
-                        status,
-                        responseBody
-                );
+                try {
+                    idempotencyService.completar(idRecord, status, responseBody);
+                    finalizado = true;
+                } catch (Exception ex) {
+                    log.error(
+                            "No se pudo persistir respuesta idempotente para idRecord={} clave '{}' en {} {} (status={}).",
+                            idRecord, clave, metodo, ruta, status, ex
+                    );
+                    if (status < 400) {
+                        finalizado = true;
+                    }
+                }
             }
+        } catch (Throwable ex) {
+            excepcionPropagada = true;
+            throw ex;
         } finally {
-            wrappedResponse.copyBodyToResponse();
+            if (!finalizado) {
+                try {
+                    idempotencyService.liberarEnProgreso(idRecord);
+                } catch (Exception ex) {
+                    log.warn(
+                            "No se pudo liberar registro de idempotencia en progreso para idRecord={} clave '{}' en {} {}.",
+                            idRecord, clave, metodo, ruta, ex
+                    );
+                }
+            }
+            if (!excepcionPropagada) {
+                wrappedResponse.copyBodyToResponse();
+            }
         }
+    }
+
+    private void escribirErrorKeyInvalida(HttpServletResponse response, String detalle) throws IOException {
+        escribirJson(
+                response,
+                HttpServletResponse.SC_BAD_REQUEST,
+                objectMapper.writeValueAsString(ErrorResponse.of(
+                        "DATOS_INVALIDOS",
+                        "El encabezado Idempotency-Key es inválido.",
+                        Map.of("Idempotency-Key", detalle)
+                ))
+        );
+    }
+
+    private static boolean contieneCaracterControl(String valor) {
+        for (int i = 0; i < valor.length(); i++) {
+            if (Character.isISOControl(valor.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean esRespuestaCacheable(int status) {
+        return (status >= 200 && status < 300)
+                || status == HttpServletResponse.SC_BAD_REQUEST
+                || status == HttpServletResponse.SC_CONFLICT
+                || status == HttpServletResponse.SC_GONE
+                || status == SC_UNPROCESSABLE_ENTITY;
     }
 
     private static UsuarioAutenticado obtenerUsuarioAutenticado() {
@@ -150,9 +233,6 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             uri = uri.substring(contextPath.length());
         } else if (uri.startsWith("/api/")) {
             uri = uri.substring(4);
-        }
-        while (uri.length() > 1 && uri.endsWith("/")) {
-            uri = uri.substring(0, uri.length() - 1);
         }
         return uri;
     }
@@ -178,7 +258,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     private static void escribirJson(HttpServletResponse response, int status, String json) throws IOException {
         response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setContentType(JSON_UTF8_CONTENT_TYPE);
         response.getWriter().write(json);
     }
 }
