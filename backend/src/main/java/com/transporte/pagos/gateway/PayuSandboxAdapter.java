@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Adaptador de PayU Latam (Colombia) en SANDBOX. Solo se activa con app.pasarela.proveedor=payu.
- * Versión actual: tarjeta con datos reales y consulta de estado. PSE y reembolso quedan pendientes.
+ * Versión actual: tarjeta, PSE y consulta de estado. El reembolso queda pendiente.
  */
 @Component
 @Primary
@@ -37,25 +37,34 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
     private final String apiLogin;
     private final String merchantId;
     private final String accountId;
+    private final String urlRespuestaPse;
+    private final String bancoPseDefecto;
 
     public PayuSandboxAdapter(
             @Value("${app.payu.api-key}") String apiKey,
             @Value("${app.payu.api-login}") String apiLogin,
             @Value("${app.payu.merchant-id}") String merchantId,
-            @Value("${app.payu.account-id}") String accountId
+            @Value("${app.payu.account-id}") String accountId,
+            @Value("${app.payu.pse-url-respuesta:http://localhost:5173/pago/respuesta}") String urlRespuestaPse,
+            @Value("${app.payu.pse-banco-defecto:1022}") String bancoPseDefecto
     ) {
         this.apiKey = apiKey;
         this.apiLogin = apiLogin;
         this.merchantId = merchantId;
         this.accountId = accountId;
+        this.urlRespuestaPse = urlRespuestaPse;
+        this.bancoPseDefecto = bancoPseDefecto;
     }
 
     @Override
     public ResultadoPasarela cobrar(SolicitudCobroPasarela s) {
-        if (s.metodo() != MetodoPago.TARJETA) {
-            return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
-                    "PSE con PayU aún no está implementado.");
+        if (s.metodo() == MetodoPago.PSE) {
+            return cobrarPse(s);
         }
+        return cobrarTarjeta(s);
+    }
+
+    private ResultadoPasarela cobrarTarjeta(SolicitudCobroPasarela s) {
         try {
             String ref = "TRANSP-" + s.idCompra() + "-" + System.currentTimeMillis();
             String valor = s.valor().setScale(0, RoundingMode.HALF_UP).toPlainString();
@@ -101,6 +110,72 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
         }
     }
 
+    private ResultadoPasarela cobrarPse(SolicitudCobroPasarela s) {
+        try {
+            String ref = "TRANSP-" + s.idCompra() + "-" + System.currentTimeMillis();
+            String valor = s.valor().setScale(0, RoundingMode.HALF_UP).toPlainString();
+            String correo = s.correo() != null ? s.correo() : "comprador@test.com";
+            String nombre = s.nombreComprador() != null && !s.nombreComprador().isBlank()
+                    ? s.nombreComprador() : "Comprador";
+            String documento = s.documentoComprador() == null
+                    ? "" : s.documentoComprador().replaceAll("\\D", "");
+            if (documento.isEmpty()) documento = "1000000000";
+            String banco = codigoBanco(s.bancoPse());
+            String tipoUsuario = "juridica".equalsIgnoreCase(s.tipoPersonaPse()) ? "J" : "N";
+
+            ObjectNode raiz = mapper.createObjectNode();
+            raiz.put("language", "es");
+            raiz.put("command", "SUBMIT_TRANSACTION");
+            raiz.put("test", true);
+            raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
+
+            ObjectNode tx = raiz.putObject("transaction");
+            ObjectNode order = tx.putObject("order");
+            order.put("accountId", accountId);
+            order.put("referenceCode", ref);
+            order.put("description", "Compra transporte " + s.idCompra());
+            order.put("language", "es");
+            order.put("signature", md5(apiKey + "~" + merchantId + "~" + ref + "~" + valor + "~COP"));
+            order.putObject("additionalValues").putObject("TX_VALUE")
+                    .put("value", Long.parseLong(valor)).put("currency", "COP");
+            order.putObject("buyer").put("fullName", nombre).put("emailAddress", correo)
+                    .put("contactPhone", "3000000000").put("dniNumber", documento);
+
+            tx.putObject("payer").put("fullName", nombre).put("emailAddress", correo)
+                    .put("contactPhone", "3000000000").put("dniNumber", documento);
+
+            ObjectNode extra = tx.putObject("extraParameters");
+            extra.put("RESPONSE_URL", urlRespuestaPse);
+            extra.put("PSE_REFERENCE1", "127.0.0.1");
+            extra.put("FINANCIAL_INSTITUTION_CODE", banco);
+            extra.put("USER_TYPE", tipoUsuario);
+            extra.put("PSE_REFERENCE2", "CC");
+            extra.put("PSE_REFERENCE3", documento);
+
+            tx.put("type", "AUTHORIZATION_AND_CAPTURE");
+            tx.put("paymentMethod", "PSE");
+            tx.put("paymentCountry", "CO");
+            tx.put("ipAddress", "127.0.0.1");
+            tx.put("cookie", "cookie_" + ref);
+            tx.put("userAgent", "Mozilla/5.0");
+
+            JsonNode resp = post(PAGOS_URL, raiz);
+            JsonNode tr = resp.path("transactionResponse");
+            String estado = tr.path("state").asText("");
+            String bankUrl = tr.path("extraParameters").path("BANK_URL").asText(null);
+
+            String mensaje = mensajeSiFalla(estado);
+            if (mensaje != null) {
+                String detalle = resp.path("error").asText("");
+                if (detalle.isBlank()) detalle = tr.path("responseCode").asText("");
+                if (!detalle.isBlank()) mensaje = mensaje + " " + detalle;
+            }
+            return new ResultadoPasarela(mapearEstado(estado), ref, mensaje, bankUrl);
+        } catch (Exception e) {
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, null, "Error con PayU PSE: " + e.getMessage());
+        }
+    }
+
     @Override
     public ResultadoPasarela consultarEstado(String refPasarela, OffsetDateTime creadoEn) {
         try {
@@ -134,6 +209,12 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
                 .build();
         HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
         return mapper.readTree(r.body());
+    }
+
+    /** Si el frontend manda el código numérico del banco se usa tal cual; si no, el de la propiedad. */
+    private String codigoBanco(String banco) {
+        if (banco != null && banco.trim().matches("\\d+")) return banco.trim();
+        return bancoPseDefecto;
     }
 
     private static String marcaTarjeta(String digitos) {
