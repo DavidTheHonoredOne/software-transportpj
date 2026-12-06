@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.ApiException;
 import com.transporte.common.FechaColombia;
+import com.transporte.notificaciones.ServicioCorreo;
 import com.transporte.usuarios.domain.RolUsuario;
 import com.transporte.usuarios.domain.TipoDocumento;
 import com.transporte.usuarios.domain.TokenRecuperacion;
@@ -26,8 +27,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -36,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService {
 
-    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int VENCE_RECUPERACION_MIN = 30;
     private static final Pattern EMAIL_REGEX = Pattern.compile("^\\S+@\\S+\\.\\S+$");
     private static final Pattern MAYUSCULA_REGEX = Pattern.compile("[A-Z]");
@@ -47,6 +45,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
+    private final ServicioCorreo servicioCorreo;
     private final String googleClientId;
     private final GoogleTokenVerifier googleTokenVerifier;
 
@@ -56,6 +55,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
+            ServicioCorreo servicioCorreo,
             @Value("${app.google.client-id:}") String googleClientId
     ) {
         this.usuarioRepository = usuarioRepository;
@@ -63,6 +63,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
+        this.servicioCorreo = servicioCorreo;
         this.googleClientId = googleClientId != null ? googleClientId.trim() : "";
         this.googleTokenVerifier = this.googleClientId.isEmpty() ? null : new GoogleTokenVerifier(this.googleClientId);
     }
@@ -183,8 +184,8 @@ public class AuthService {
             token.setExpiraEn(FechaColombia.ahora().plusMinutes(VENCE_RECUPERACION_MIN));
             token.setUsado(Boolean.FALSE);
             tokenRepository.save(token);
-            log.info("[RECUPERACION CONTRASENA] Enlace para {}: /recuperar?token={}",
-                    usuario.getCorreo(), token.getToken());
+            servicioCorreo.enviarRecuperacionContrasena(
+                    usuario.getCorreo(), usuario.getNombre(), token.getToken());
         });
 
         return new RecuperarResponse(enmascararCorreo(correo), VENCE_RECUPERACION_MIN);

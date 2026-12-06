@@ -5,6 +5,7 @@ import com.transporte.common.FechaColombia;
 import com.transporte.logistica.domain.EstadoSilla;
 import com.transporte.logistica.domain.Silla;
 import com.transporte.logistica.repository.SillaRepository;
+import com.transporte.notificaciones.ServicioCorreo;
 import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.MetodoPago;
 import com.transporte.pagos.domain.Pago;
@@ -30,11 +31,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PagoService {
+
+    private static final Logger log = LoggerFactory.getLogger(PagoService.class);
 
     private final PagoRepository pagoRepository;
     private final CompraRepository compraRepository;
@@ -42,6 +47,7 @@ public class PagoService {
     private final SillaRepository sillaRepository;
     private final AdaptadorPasarela adaptadorPasarela;
     private final ExpiracionReservasService expiracionReservasService;
+    private final ServicioCorreo servicioCorreo;
 
     public PagoService(
             PagoRepository pagoRepository,
@@ -49,7 +55,8 @@ public class PagoService {
             TiqueteRepository tiqueteRepository,
             SillaRepository sillaRepository,
             AdaptadorPasarela adaptadorPasarela,
-            ExpiracionReservasService expiracionReservasService
+            ExpiracionReservasService expiracionReservasService,
+            ServicioCorreo servicioCorreo
     ) {
         this.pagoRepository = pagoRepository;
         this.compraRepository = compraRepository;
@@ -57,6 +64,7 @@ public class PagoService {
         this.sillaRepository = sillaRepository;
         this.adaptadorPasarela = adaptadorPasarela;
         this.expiracionReservasService = expiracionReservasService;
+        this.servicioCorreo = servicioCorreo;
     }
 
     @Transactional
@@ -186,6 +194,34 @@ public class PagoService {
             sillaRepository.flush();
         }
         expiracionReservasService.sincronizarSillasLibres(idViaje);
+
+        notificarComprobanteCompra(compra, tiquetes, codigoCompra);
+    }
+
+    private void notificarComprobanteCompra(Compra compra, List<Tiquete> tiquetes, String codigoCompra) {
+        try {
+            List<String> detalle = tiquetes.stream()
+                    .map(t -> "Silla " + t.getSilla().getNumSilla()
+                            + " - " + t.getNombrePasajero()
+                            + " - Código " + t.getCodigo())
+                    .toList();
+            String nombre = (compra.getUsuario().getNombre() + " "
+                    + compra.getUsuario().getApellido()).trim();
+            servicioCorreo.enviarComprobanteCompra(new ServicioCorreo.ComprobanteCompra(
+                    compra.getUsuario().getCorreo(),
+                    nombre,
+                    codigoCompra,
+                    compra.getViaje().getRuta().getTerminalOrigen().getCiudad(),
+                    compra.getViaje().getRuta().getTerminalDestino().getCiudad(),
+                    FechaColombia.toIso(compra.getViaje().getFechaSalida()),
+                    FechaColombia.aPesos(compra.getTotal()),
+                    detalle
+            ));
+        } catch (Exception ex) {
+            // El comprobante nunca debe interrumpir la confirmación de la compra.
+            log.warn("No se pudo preparar el comprobante de la compra {}: {}",
+                    codigoCompra, ex.getMessage());
+        }
     }
 
     private static void validarYAsignarPasajeros(List<PasajeroPagoRequest> pasajeros, List<Tiquete> tiquetes) {
