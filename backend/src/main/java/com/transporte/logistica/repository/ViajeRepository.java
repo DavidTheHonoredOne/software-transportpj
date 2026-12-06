@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -16,6 +17,10 @@ public interface ViajeRepository extends JpaRepository<Viaje, Integer> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT v FROM Viaje v WHERE v.idViaje = :idViaje")
     Optional<Viaje> findByIdForUpdate(@Param("idViaje") Integer idViaje);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = false)
+    @Query("UPDATE Viaje v SET v.sillasLibres = :libres WHERE v.idViaje = :idViaje")
+    int actualizarSillasLibres(@Param("idViaje") Integer idViaje, @Param("libres") int libres);
 
     @Query("""
             SELECT v FROM Viaje v

@@ -5,7 +5,6 @@ import java.time.OffsetDateTime;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,7 +13,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class IdempotencyService {
 
     private static final Logger log = LoggerFactory.getLogger(IdempotencyService.class);
-    private static final long TTL_HORAS = 24L;
+
+    static final long LEASE_MINUTOS = 2L;
+    static final long TTL_HORAS = 24L;
+    static final int TAMANO_LOTE_LIMPIEZA = 500;
 
     private final IdempotencyRecordRepository repository;
 
@@ -23,53 +25,113 @@ public class IdempotencyService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<IdempotencyRecord> buscarVigente(
+    public ResultadoReclamo reclamar(
             String clave,
             Integer idUsuario,
             String metodo,
-            String ruta
+            String ruta,
+            String requestHash
     ) {
-        Optional<IdempotencyRecord> existente = repository.findByClaveAndIdUsuarioAndMetodoAndRuta(
+        OffsetDateTime ahora = FechaColombia.ahora();
+        Optional<Long> idInsertado = intentarReclamoAtomico(
+                clave, idUsuario, metodo, ruta, requestHash, ahora);
+        if (idInsertado.isPresent()) {
+            return ResultadoReclamo.reclamada(idInsertado.get());
+        }
+
+        Optional<IdempotencyRecord> existenteOpt = repository.findByClaveAndIdUsuarioAndMetodoAndRuta(
                 clave, idUsuario, metodo, ruta);
-        if (existente.isEmpty()) {
-            return Optional.empty();
+        if (existenteOpt.isEmpty()) {
+            // Carrera READ COMMITTED: el hilo ganador falló y borró la fila justo entre INSERT y SELECT.
+            return ResultadoReclamo.enProgreso();
         }
-        IdempotencyRecord record = existente.get();
-        if (!record.getExpiraEn().isAfter(FechaColombia.ahora())) {
-            repository.delete(record);
-            repository.flush();
-            return Optional.empty();
+
+        IdempotencyRecord record = existenteOpt.get();
+        if (!record.getExpiraEn().isAfter(ahora)) {
+            Optional<Long> reintentoInsertado = intentarReclamoAtomico(
+                    clave, idUsuario, metodo, ruta, requestHash, FechaColombia.ahora());
+            if (reintentoInsertado.isPresent()) {
+                return ResultadoReclamo.reclamada(reintentoInsertado.get());
+            }
+            return ResultadoReclamo.enProgreso();
         }
-        return Optional.of(record);
+
+        if (!record.getRequestHash().equals(requestHash)) {
+            return ResultadoReclamo.conflicto();
+        }
+        if (record.getStatusCode() > 0) {
+            return ResultadoReclamo.reproducir(record.getStatusCode(), record.getResponseBody());
+        }
+        return ResultadoReclamo.enProgreso();
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void guardar(
+    private Optional<Long> intentarReclamoAtomico(
             String clave,
             Integer idUsuario,
             String metodo,
             String ruta,
             String requestHash,
+            OffsetDateTime ahora
+    ) {
+        repository.eliminarSiExpirado(clave, idUsuario, metodo, ruta, ahora);
+        OffsetDateTime leaseExpiraEn = ahora.plusMinutes(LEASE_MINUTOS);
+        return repository.insertarEnProgresoSiNoExiste(
+                clave, idUsuario, metodo, ruta, requestHash, ahora, leaseExpiraEn);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void completar(
+            Long idRecord,
             int statusCode,
             String responseBody
     ) {
-        OffsetDateTime ahora = FechaColombia.ahora();
-        IdempotencyRecord record = new IdempotencyRecord();
-        record.setClave(clave);
-        record.setIdUsuario(idUsuario);
-        record.setMetodo(metodo);
-        record.setRuta(ruta);
-        record.setRequestHash(requestHash);
-        record.setStatusCode(statusCode);
-        record.setResponseBody(responseBody);
-        record.setCreadoEn(ahora);
-        record.setExpiraEn(ahora.plusHours(TTL_HORAS));
+        OffsetDateTime expiraFinal = FechaColombia.ahora().plusHours(TTL_HORAS);
+        int actualizados = repository.completarRegistro(idRecord, statusCode, responseBody, expiraFinal);
+        if (actualizados == 0) {
+            log.warn(
+                    "Registro de idempotencia idRecord={} no pudo completarse (0 filas afectadas; posible lease vencido o reemplazado, status={}).",
+                    idRecord, statusCode
+            );
+        }
+    }
 
-        try {
-            repository.saveAndFlush(record);
-        } catch (DataIntegrityViolationException ex) {
-            // Otra petición concurrente con la misma clave ya persistió el registro.
-            log.debug("Colisión concurrente al guardar Idempotency-Key '{}' en {} {}", clave, metodo, ruta);
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void liberarEnProgreso(Long idRecord) {
+        repository.liberarRegistroEnProgreso(idRecord);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int eliminarLoteExpirados() {
+        return repository.eliminarLoteExpirados(FechaColombia.ahora(), TAMANO_LOTE_LIMPIEZA);
+    }
+
+    public enum EstadoReclamo {
+        RECLAMADA,
+        REPRODUCIR,
+        CONFLICTO,
+        EN_PROGRESO
+    }
+
+    public record ResultadoReclamo(
+            EstadoReclamo estado,
+            Long idRecord,
+            int statusCode,
+            String responseBody
+    ) {
+        public static ResultadoReclamo reclamada(Long idRecord) {
+            return new ResultadoReclamo(EstadoReclamo.RECLAMADA, idRecord, 0, null);
+        }
+
+        public static ResultadoReclamo reproducir(int statusCode, String responseBody) {
+            return new ResultadoReclamo(EstadoReclamo.REPRODUCIR, null, statusCode, responseBody);
+        }
+
+        public static ResultadoReclamo conflicto() {
+            return new ResultadoReclamo(EstadoReclamo.CONFLICTO, null, 0, null);
+        }
+
+        public static ResultadoReclamo enProgreso() {
+            return new ResultadoReclamo(EstadoReclamo.EN_PROGRESO, null, 0, null);
         }
     }
 }
