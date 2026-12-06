@@ -252,9 +252,9 @@ public class AuthService {
                 byte[] decoded = Base64.getUrlDecoder().decode(partes[1]);
                 JsonNode payload = objectMapper.readTree(decoded);
                 String email = normalizarCorreo(payload.path("email").asText(""));
-                if (EMAIL_REGEX.matcher(email).matches()) {
-                    String nombres = payload.path("given_name").asText("Usuario");
-                    String apellidos = payload.path("family_name").asText("Google");
+                if (EMAIL_REGEX.matcher(email).matches() && email.length() <= 150) {
+                    String nombres = truncar(payload.path("given_name").asText("Usuario"), 100, "Usuario");
+                    String apellidos = truncar(payload.path("family_name").asText("Google"), 100, "Google");
                     return new GooglePerfil(email, nombres, apellidos);
                 }
             } catch (Exception ignored) {
@@ -277,6 +277,14 @@ public class AuthService {
 
     private static boolean isBlank(String texto) {
         return texto == null || texto.trim().isEmpty();
+    }
+
+    private static String truncar(String valor, int max, String porDefecto) {
+        if (isBlank(valor)) {
+            return porDefecto;
+        }
+        String limpio = valor.trim();
+        return limpio.length() > max ? limpio.substring(0, max) : limpio;
     }
 
     private static String enmascararCorreo(String correo) {

@@ -86,7 +86,12 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
 
   const sillas = reserva?.sillas ?? []
   const segundos = useSegundosRestantes(reserva?.expiraEn)
-  const vencida = !!reserva && (segundos === 0 || vencidaEnServidor || verificacion.isError)
+  const errorVerificacion = verificacion.error ? leerErrorApi(verificacion.error) : null
+  const expiradaAlVerificar =
+    errorVerificacion?.codigo === 'RESERVA_EXPIRADA' ||
+    errorVerificacion?.estado === 410 ||
+    errorVerificacion?.estado === 404
+  const vencida = !!reserva && (segundos === 0 || vencidaEnServidor || expiradaAlVerificar)
 
   const alternar = (silla: number) => {
     if (mutacion.isPending || vencida) return

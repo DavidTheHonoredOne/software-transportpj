@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
@@ -25,19 +26,27 @@ export function FormularioIngreso() {
   })
   const { errorGeneral, aplicar, limpiar } = useAplicarErrores(setError, ['correo', 'contrasena'])
 
+  const enviandoRef = useRef(false)
   const mutacion = useMutation({
     mutationFn: ({ correo, contrasena }: DatosIngreso) => authApi.ingresar({ correo, contrasena }),
     onSuccess: (sesion, datos) => entrar(sesion, datos.recordar),
     onError: aplicar,
+    onSettled: () => {
+      enviandoRef.current = false
+    },
   })
 
   return (
     <form
       noValidate
-      onSubmit={handleSubmit((datos) => {
-        limpiar()
-        mutacion.mutate(datos)
-      })}
+      onSubmit={(e) => {
+        void handleSubmit((datos) => {
+          if (enviandoRef.current || mutacion.isPending) return
+          enviandoRef.current = true
+          limpiar()
+          mutacion.mutate(datos)
+        })(e)
+      }}
       className="flex flex-col gap-5"
     >
       {errorGeneral && <Aviso titulo="No pudimos ingresar">{errorGeneral}</Aviso>}

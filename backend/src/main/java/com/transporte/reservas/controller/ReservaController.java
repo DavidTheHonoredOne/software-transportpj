@@ -5,6 +5,7 @@ import com.transporte.reservas.dto.CrearReservaRequest;
 import com.transporte.reservas.dto.ReservaResponse;
 import com.transporte.reservas.service.ReservaService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,7 +30,7 @@ public class ReservaController {
 
     @PostMapping
     public ResponseEntity<ReservaResponse> crearReserva(
-            @RequestBody CrearReservaRequest request,
+            @Valid @RequestBody CrearReservaRequest request,
             @AuthenticationPrincipal UsuarioAutenticado usuario
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -39,7 +40,7 @@ public class ReservaController {
     @PutMapping("/{id}")
     public ReservaResponse actualizarReserva(
             @PathVariable String id,
-            @RequestBody ActualizarReservaRequest request,
+            @Valid @RequestBody ActualizarReservaRequest request,
             @AuthenticationPrincipal UsuarioAutenticado usuario
     ) {
         return reservaService.actualizarReserva(id, request, usuario);

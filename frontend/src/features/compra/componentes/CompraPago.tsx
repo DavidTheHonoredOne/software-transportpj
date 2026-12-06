@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { compraApi } from '@/api/compra'
@@ -30,6 +30,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
   const limpiar = useCompraStore((s) => s.limpiar)
   const [metodo, setMetodo] = useState<MetodoPago>('tarjeta')
   const [pagoPendienteId, setPagoPendienteId] = useState<string | null>(null)
+  const enviandoRef = useRef(false)
   const segundos = useSegundosRestantes(reserva.expiraEn) ?? 0
 
   const irAConfirmacion = (compraId: string) => navigate(`/compra/confirmacion/${compraId}`, { replace: true })
@@ -39,6 +40,9 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
     onSuccess: (pago) => {
       if (pago.estado === 'aprobado' && pago.compraId) irAConfirmacion(pago.compraId)
       if (pago.estado === 'pendiente') setPagoPendienteId(pago.id)
+    },
+    onSettled: () => {
+      enviandoRef.current = false
     },
   })
 
@@ -63,9 +67,16 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
     errorPago?.codigo === 'RESERVA_EXPIRADA' || (segundos === 0 && vista !== 'pendiente' && pago?.estado !== 'aprobado')
 
   const volverAlFormulario = (otroMetodo: boolean) => {
+    enviandoRef.current = false
     mutacion.reset()
     setPagoPendienteId(null)
     if (otroMetodo) setMetodo((m) => (m === 'tarjeta' ? 'pse' : 'tarjeta'))
+  }
+
+  const enviarPago = (solicitud: PagoSolicitud) => {
+    if (enviandoRef.current || mutacion.isPending || vista !== 'formulario' || vencida) return
+    enviandoRef.current = true
+    mutacion.mutate(solicitud)
   }
 
   const base = { reservaId: reserva.id, pasajeros }
@@ -102,12 +113,12 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
             <div className="mt-6" hidden={metodo !== 'tarjeta'}>
               <FormularioTarjeta
                 onPagar={(t) =>
-                  mutacion.mutate({ ...base, metodo: 'tarjeta', tarjeta: { ...t, numero: t.numero.replace(/\D/g, '') } })
+                  enviarPago({ ...base, metodo: 'tarjeta', tarjeta: { ...t, numero: t.numero.replace(/\D/g, '') } })
                 }
               />
             </div>
             <div className="mt-6" hidden={metodo !== 'pse'}>
-              <FormularioPse onPagar={(p) => mutacion.mutate({ ...base, metodo: 'pse', pse: p })} />
+              <FormularioPse onPagar={(p) => enviarPago({ ...base, metodo: 'pse', pse: p })} />
             </div>
             <p className="mt-6 flex items-center gap-2 border-t border-borde pt-5 text-sm text-gris">
               <Icono nombre="candado" tamano={18} className="shrink-0 text-verde" />

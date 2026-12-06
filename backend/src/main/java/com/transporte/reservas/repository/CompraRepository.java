@@ -16,6 +16,10 @@ public interface CompraRepository extends JpaRepository<Compra, Integer> {
     Optional<Compra> findByCodigoCompra(String codigoCompra);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Compra c WHERE c.codigoCompra = :codigoCompra")
+    Optional<Compra> findByCodigoCompraForUpdate(@Param("codigoCompra") String codigoCompra);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Compra c WHERE c.idCompra = :idCompra")
     Optional<Compra> findByIdForUpdate(@Param("idCompra") Integer idCompra);
 

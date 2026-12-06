@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { contrasenaCumple } from './contrasena'
 
-const correo = z.email({ error: 'Escribe un correo válido.' })
+const correo = z.email({ error: 'Escribe un correo válido.' }).max(150, { error: 'Máximo 150 caracteres.' })
 
 const contrasenaNueva = z
   .string()
+  .max(128, { error: 'Máximo 128 caracteres.' })
   .refine(contrasenaCumple, { error: 'Debe tener 8 caracteres, una mayúscula y un número.' })
 
 export const esquemaIngreso = z.object({
@@ -23,8 +24,12 @@ export const tiposDocumento = [
 
 export const esquemaRegistro = z
   .object({
-    nombres: z.string().trim().min(2, { error: 'Escribe tus nombres.' }),
-    apellidos: z.string().trim().min(2, { error: 'Escribe tus apellidos.' }),
+    nombres: z.string().trim().min(2, { error: 'Escribe tus nombres.' }).max(100, { error: 'Máximo 100 caracteres.' }),
+    apellidos: z
+      .string()
+      .trim()
+      .min(2, { error: 'Escribe tus apellidos.' })
+      .max(100, { error: 'Máximo 100 caracteres.' }),
     tipoDocumento: z.enum(['CC', 'CE', 'TI', 'PA']),
     numeroDocumento: z
       .string()
