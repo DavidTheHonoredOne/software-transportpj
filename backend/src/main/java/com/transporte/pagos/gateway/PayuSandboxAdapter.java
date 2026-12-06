@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Adaptador de PayU Latam (Colombia) en SANDBOX. Solo se activa con app.pasarela.proveedor=payu.
- * Primera versión: tarjeta y consulta de estado. PSE y reembolso quedan pendientes.
+ * Versión actual: tarjeta con datos reales y consulta de estado. PSE y reembolso quedan pendientes.
  */
 @Component
 @Primary
@@ -63,6 +63,11 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
             // En sandbox, PayU decide el resultado según el nombre del titular.
             String nombre = digitos.endsWith("0000") ? "REJECTED" : "APPROVED";
 
+            String correo = s.correo() != null ? s.correo() : "comprador@test.com";
+            String vence = formatearVencimiento(s.vencimientoTarjeta());
+            String cvv = s.cvv() != null && !s.cvv().isBlank() ? s.cvv().trim() : "123";
+            int cuotas = s.cuotas() != null && s.cuotas() > 0 ? s.cuotas() : 1;
+
             ObjectNode raiz = mapper.createObjectNode();
             raiz.put("language", "es");
             raiz.put("command", "SUBMIT_TRANSACTION");
@@ -76,18 +81,16 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
             order.put("description", "Compra transporte " + s.idCompra());
             order.put("language", "es");
             order.put("signature", md5(apiKey + "~" + merchantId + "~" + ref + "~" + valor + "~COP"));
-            ObjectNode tx_value = order.putObject("additionalValues").putObject("TX_VALUE");
-            tx_value.put("value", Long.parseLong(valor)).put("currency", "COP");
-            order.putObject("buyer").put("fullName", nombre)
-                    .put("emailAddress", "comprador@test.com");
+            order.putObject("additionalValues").putObject("TX_VALUE")
+                    .put("value", Long.parseLong(valor)).put("currency", "COP");
+            order.putObject("buyer").put("fullName", nombre).put("emailAddress", correo);
 
-            tx.putObject("payer").put("fullName", nombre).put("emailAddress", "comprador@test.com");
-            // PROVISIONAL: la solicitud actual no trae vencimiento ni CVV; valores de prueba de sandbox.
-            tx.putObject("creditCard").put("number", digitos).put("securityCode", "123")
-                    .put("expirationDate", "2032/12").put("name", nombre);
-            tx.putObject("extraParameters").put("INSTALLMENTS_NUMBER", 1);
+            tx.putObject("payer").put("fullName", nombre).put("emailAddress", correo);
+            tx.putObject("creditCard").put("number", digitos).put("securityCode", cvv)
+                    .put("expirationDate", vence).put("name", nombre);
+            tx.putObject("extraParameters").put("INSTALLMENTS_NUMBER", cuotas);
             tx.put("type", "AUTHORIZATION_AND_CAPTURE");
-            tx.put("paymentMethod", "VISA");
+            tx.put("paymentMethod", marcaTarjeta(digitos));
             tx.put("paymentCountry", "CO");
 
             JsonNode resp = post(PAGOS_URL, raiz);
@@ -131,6 +134,23 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
                 .build();
         HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
         return mapper.readTree(r.body());
+    }
+
+    private static String marcaTarjeta(String digitos) {
+        if (digitos.startsWith("4")) return "VISA";
+        if (digitos.startsWith("5") || digitos.startsWith("2")) return "MASTERCARD";
+        if (digitos.startsWith("34") || digitos.startsWith("37")) return "AMEX";
+        return "VISA";
+    }
+
+    /** Convierte "MM/AA" o "MM/AAAA" al formato de PayU "AAAA/MM". */
+    private static String formatearVencimiento(String vence) {
+        if (vence == null || !vence.contains("/")) return "2032/12";
+        String[] p = vence.trim().split("/");
+        if (p.length < 2) return "2032/12";
+        String mes = p[0].trim().length() == 1 ? "0" + p[0].trim() : p[0].trim();
+        String anio = p[1].trim().length() == 2 ? "20" + p[1].trim() : p[1].trim();
+        return anio + "/" + mes;
     }
 
     private static EstadoPago mapearEstado(String estadoPayu) {

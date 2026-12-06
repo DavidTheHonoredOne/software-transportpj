@@ -7,6 +7,10 @@ public record PagoResponse(
         String id,
         String estado,
         String compraId,
-        String mensaje
+        String mensaje,
+        String redirectUrl
 ) {
+    public PagoResponse(String id, String estado, String compraId, String mensaje) {
+        this(id, estado, compraId, mensaje, null);
+    }
 }

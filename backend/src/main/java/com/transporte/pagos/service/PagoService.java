@@ -102,13 +102,27 @@ public class PagoService {
         tiqueteRepository.saveAll(tiquetes);
         tiqueteRepository.flush();
 
+        String correoComprador = compra.getUsuario().getCorreo();
+        String nombreComprador = (compra.getUsuario().getNombre() + " "
+                + compra.getUsuario().getApellido()).trim();
+        String documentoComprador = (req.pasajeros() != null && !req.pasajeros().isEmpty())
+                ? req.pasajeros().get(0).documento()
+                : null;
+
         SolicitudCobroPasarela solicitud = new SolicitudCobroPasarela(
                 compra.getIdCompra(),
                 metodo,
                 compra.getTotal(),
                 req.tarjeta() != null ? req.tarjeta().numero() : null,
                 req.pse() != null ? req.pse().banco() : null,
-                req.pse() != null ? req.pse().tipoPersona() : null
+                req.pse() != null ? req.pse().tipoPersona() : null,
+                correoComprador,
+                nombreComprador,
+                documentoComprador,
+                req.tarjeta() != null ? req.tarjeta().vence() : null,
+                req.tarjeta() != null ? req.tarjeta().cvv() : null,
+                req.tarjeta() != null ? req.tarjeta().nombre() : null,
+                req.tarjeta() != null ? req.tarjeta().cuotas() : null
         );
         ResultadoPasarela resultado = adaptadorPasarela.cobrar(solicitud);
 
@@ -127,7 +141,9 @@ public class PagoService {
             confirmarCompra(compra, tiquetes);
         }
 
-        return toPagoResponse(guardado, compra);
+        PagoResponse base = toPagoResponse(guardado, compra);
+        return new PagoResponse(base.id(), base.estado(), base.compraId(),
+                base.mensaje(), resultado.redirectUrl());
     }
 
     @Transactional
