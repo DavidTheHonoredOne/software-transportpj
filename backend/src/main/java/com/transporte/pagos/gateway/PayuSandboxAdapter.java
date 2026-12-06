@@ -1,0 +1,157 @@
+package com.transporte.pagos.gateway;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.transporte.pagos.domain.EstadoPago;
+import com.transporte.pagos.domain.MetodoPago;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
+import org.springframework.stereotype.Component;
+
+/**
+ * Adaptador de PayU Latam (Colombia) en SANDBOX. Solo se activa con app.pasarela.proveedor=payu.
+ * Primera versión: tarjeta y consulta de estado. PSE y reembolso quedan pendientes.
+ */
+@Component
+@Primary
+@ConditionalOnProperty(name = "app.pasarela.proveedor", havingValue = "payu")
+public class PayuSandboxAdapter implements AdaptadorPasarela {
+
+    private static final String PAGOS_URL = "https://sandbox.api.payulatam.com/payments-api/4.0/service.cgi";
+    private static final String REPORTES_URL = "https://sandbox.api.payulatam.com/reports-api/4.0/service.cgi";
+
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final String apiKey;
+    private final String apiLogin;
+    private final String merchantId;
+    private final String accountId;
+
+    public PayuSandboxAdapter(
+            @Value("${app.payu.api-key}") String apiKey,
+            @Value("${app.payu.api-login}") String apiLogin,
+            @Value("${app.payu.merchant-id}") String merchantId,
+            @Value("${app.payu.account-id}") String accountId
+    ) {
+        this.apiKey = apiKey;
+        this.apiLogin = apiLogin;
+        this.merchantId = merchantId;
+        this.accountId = accountId;
+    }
+
+    @Override
+    public ResultadoPasarela cobrar(SolicitudCobroPasarela s) {
+        if (s.metodo() != MetodoPago.TARJETA) {
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
+                    "PSE con PayU aún no está implementado.");
+        }
+        try {
+            String ref = "TRANSP-" + s.idCompra() + "-" + System.currentTimeMillis();
+            String valor = s.valor().setScale(0, RoundingMode.HALF_UP).toPlainString();
+            String digitos = s.numeroTarjeta() == null ? "" : s.numeroTarjeta().replaceAll("\\D", "");
+            // En sandbox, PayU decide el resultado según el nombre del titular.
+            String nombre = digitos.endsWith("0000") ? "REJECTED" : "APPROVED";
+
+            ObjectNode raiz = mapper.createObjectNode();
+            raiz.put("language", "es");
+            raiz.put("command", "SUBMIT_TRANSACTION");
+            raiz.put("test", true);
+            raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
+
+            ObjectNode tx = raiz.putObject("transaction");
+            ObjectNode order = tx.putObject("order");
+            order.put("accountId", accountId);
+            order.put("referenceCode", ref);
+            order.put("description", "Compra transporte " + s.idCompra());
+            order.put("language", "es");
+            order.put("signature", md5(apiKey + "~" + merchantId + "~" + ref + "~" + valor + "~COP"));
+            ObjectNode tx_value = order.putObject("additionalValues").putObject("TX_VALUE");
+            tx_value.put("value", Long.parseLong(valor)).put("currency", "COP");
+            order.putObject("buyer").put("fullName", nombre)
+                    .put("emailAddress", "comprador@test.com");
+
+            tx.putObject("payer").put("fullName", nombre).put("emailAddress", "comprador@test.com");
+            // PROVISIONAL: la solicitud actual no trae vencimiento ni CVV; valores de prueba de sandbox.
+            tx.putObject("creditCard").put("number", digitos).put("securityCode", "123")
+                    .put("expirationDate", "2032/12").put("name", nombre);
+            tx.putObject("extraParameters").put("INSTALLMENTS_NUMBER", 1);
+            tx.put("type", "AUTHORIZATION_AND_CAPTURE");
+            tx.put("paymentMethod", "VISA");
+            tx.put("paymentCountry", "CO");
+
+            JsonNode resp = post(PAGOS_URL, raiz);
+            String estado = resp.path("transactionResponse").path("state").asText("");
+            return new ResultadoPasarela(mapearEstado(estado), ref, mensajeSiFalla(estado));
+        } catch (Exception e) {
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, null, "Error con PayU: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public ResultadoPasarela consultarEstado(String refPasarela, OffsetDateTime creadoEn) {
+        try {
+            ObjectNode raiz = mapper.createObjectNode();
+            raiz.put("language", "es");
+            raiz.put("command", "ORDER_DETAIL_BY_REFERENCE_CODE");
+            raiz.put("test", true);
+            raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
+            raiz.putObject("details").put("referenceCode", refPasarela);
+
+            JsonNode resp = post(REPORTES_URL, raiz);
+            String estado = resp.path("result").path("payload").path(0)
+                    .path("transactions").path(0).path("transactionResponse").path("state").asText("PENDING");
+            return new ResultadoPasarela(mapearEstado(estado), refPasarela, mensajeSiFalla(estado));
+        } catch (Exception e) {
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, "No se pudo consultar: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public ResultadoPasarela reembolsar(String refPasarelaOriginal, BigDecimal valor) {
+        return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
+                "Reembolso con PayU aún no está implementado.");
+    }
+
+    private JsonNode post(String url, ObjectNode cuerpo) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(cuerpo)))
+                .build();
+        HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+        return mapper.readTree(r.body());
+    }
+
+    private static EstadoPago mapearEstado(String estadoPayu) {
+        return switch (estadoPayu) {
+            case "APPROVED" -> EstadoPago.APROBADO;
+            case "PENDING" -> EstadoPago.PENDIENTE;
+            default -> EstadoPago.RECHAZADO;
+        };
+    }
+
+    private static String mensajeSiFalla(String estadoPayu) {
+        return switch (estadoPayu) {
+            case "APPROVED", "PENDING" -> null;
+            default -> "Pago no aprobado por PayU (" + estadoPayu + ").";
+        };
+    }
+
+    private static String md5(String texto) throws Exception {
+        byte[] h = MessageDigest.getInstance("MD5").digest(texto.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : h) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+}

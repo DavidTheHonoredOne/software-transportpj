@@ -56,8 +56,14 @@ app:
   reserva:
     minutos: ${RESERVA_MINUTOS:10}
   pasarela:
+    proveedor: ${PASARELA_PROVEEDOR:simulada}   # NUEVO
     endpoint-url: ${PASARELA_ENDPOINT_URL:https://sandbox.pasarela.kamino.local/v1}
     api-key: ${PASARELA_API_KEY:sk_test_kamino_local_2026}
+  payu:                                          # NUEVO
+    api-key: ${PAYU_API_KEY:}                    # NUEVO
+    api-login: ${PAYU_API_LOGIN:}                # NUEVO
+    merchant-id: ${PAYU_MERCHANT_ID:508029}      # NUEVO
+    account-id: ${PAYU_ACCOUNT_ID:512321}        # NUEVO
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   cors:
