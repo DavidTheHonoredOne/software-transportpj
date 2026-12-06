@@ -108,3 +108,62 @@ Para producción se compila con `npm run build` y se publica `frontend/dist/` de
 dominio que la API (o se pone en `VITE_API_URL` la URL completa del backend y se habilita CORS).
 
 Si falta un endpoint o cambia un campo, se actualiza primero `docs/api.md` y se avisa al otro equipo.
+
+## Pasarela de pagos (backend)
+
+El backend usa por defecto una **pasarela simulada**. Para probar con **PayU Latam en sandbox**
+(tarjeta y PSE) hay que activarla con variables de entorno. El backend corre en
+**http://localhost:8000** con las rutas bajo `/api`.
+
+| Variable | Qué hace |
+| --- | --- |
+| `PASARELA_PROVEEDOR` | `simulada` (por defecto): pasarela simulada. `payu`: PayU sandbox. |
+| `PAYU_API_KEY` | API Key del comercio de pruebas de PayU. Sin valor por defecto. |
+| `PAYU_API_LOGIN` | API Login del comercio de pruebas. Sin valor por defecto. |
+| `PAYU_MERCHANT_ID` | ID del comercio. Por defecto `508029`. |
+| `PAYU_ACCOUNT_ID` | ID de la cuenta de Colombia. Por defecto `512321`. |
+
+Las credenciales **no se suben al repositorio**. Se pueden definir en un archivo `backend/.env`
+(el `application.yml` lo carga si existe), o como variables de entorno.
+
+Ejemplo de `backend/.env`:
+
+```properties
+PASARELA_PROVEEDOR=payu
+PAYU_API_KEY=...
+PAYU_API_LOGIN=...
+```
+
+Ejemplo en PowerShell, antes de arrancar el backend:
+
+```powershell
+$env:PASARELA_PROVEEDOR = "payu"
+$env:PAYU_API_KEY = "..."
+$env:PAYU_API_LOGIN = "..."
+```
+
+Las credenciales públicas del sandbox están en la documentación de PayU Latam.
+
+### Ajustes de PSE (opcionales)
+
+Tienen valor por defecto en el código y no están en `application.yml`:
+
+| Propiedad | Qué hace |
+| --- | --- |
+| `app.payu.pse-url-respuesta` | URL del frontend a la que PayU devuelve al usuario tras pagar en el banco. Por defecto `http://localhost:5173/pago/respuesta`. |
+| `app.payu.pse-banco-defecto` | Código de banco PSE que se usa si el frontend no manda uno numérico. Por defecto `1022`. |
+
+### Cómo probar con PayU sandbox
+
+| Caso | Cómo provocarlo |
+| --- | --- |
+| Tarjeta aprobada | Cualquier número de tarjeta válido que no termine en `0000`. |
+| Tarjeta rechazada | Número terminado en `0000` (ej. `4111 1111 1111 0000`). |
+| PSE | El backend devuelve `redirectUrl` (página del banco) con estado `pendiente`. Al volver, el frontend consulta `GET /pagos/:id` hasta que el estado cambie. |
+
+### Estado actual
+
+- Tarjeta y consulta de estado: implementados.
+- PSE: implementado, **sin probar aún contra PayU real**.
+- Reembolso con PayU: pendiente (responde "no implementado").
+- Pruebas unitarias y redirección a `redirectUrl` en el frontend: pendientes.
