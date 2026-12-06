@@ -144,8 +144,8 @@ public class LogisticaAdminService {
         if (req == null || isBlank(req.placa())) {
             detalles.put("placa", "Indica la placa del bus.");
         }
-        if (req == null || req.capacidad() == null || req.capacidad() <= 0) {
-            detalles.put("capacidad", "La capacidad debe ser mayor que cero.");
+        if (req == null || req.capacidad() == null || req.capacidad() <= 0 || req.capacidad() > 100) {
+            detalles.put("capacidad", "La capacidad debe estar entre 1 y 100 sillas.");
         }
         if (!detalles.isEmpty()) {
             throw ApiException.badRequest("Revisa los datos del bus.", detalles);

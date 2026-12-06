@@ -173,9 +173,7 @@ public class CompraService {
 
     @Transactional
     public CompraResponse cancelarCompra(String idTexto, UsuarioAutenticado auth) {
-        Compra compraRef = resolverCompraDelUsuario(idTexto, auth);
-        Compra compra = compraRepository.findByIdForUpdate(compraRef.getIdCompra())
-                .orElseThrow(() -> ApiException.notFound("La compra no existe."));
+        Compra compra = resolverCompraDelUsuarioForUpdate(idTexto, auth);
 
         OffsetDateTime ahora = FechaColombia.ahora();
         CalculoReembolso calculo = calcularReembolso(compra, ahora);
@@ -277,6 +275,37 @@ public class CompraService {
             try {
                 Integer idNumerico = Integer.valueOf(parteNumerica);
                 encontrada = compraRepository.findDetalleByIdCompra(idNumerico);
+            } catch (NumberFormatException ignored) {
+                // Seguirá hacia 404
+            }
+        }
+
+        Compra compra = encontrada
+                .filter(c -> c.getEstado() == EstadoCompra.CONFIRMADA || c.getEstado() == EstadoCompra.CANCELADA)
+                .orElseThrow(() -> ApiException.notFound("La compra no existe."));
+
+        if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
+            throw ApiException.forbidden("Esta compra es de otra cuenta.");
+        }
+        return compra;
+    }
+
+    /**
+     * Adquiere bloqueo pesimista {@code FOR UPDATE} como primera lectura de la transacción para evitar
+     * lecturas obsoletas desde la caché L1 de Hibernate ante cancelaciones concurrentes.
+     */
+    private Compra resolverCompraDelUsuarioForUpdate(String idTexto, UsuarioAutenticado auth) {
+        if (idTexto == null || idTexto.trim().isEmpty()) {
+            throw ApiException.notFound("La compra no existe.");
+        }
+        String clave = idTexto.trim();
+        String claveUpper = clave.toUpperCase(Locale.ROOT);
+        Optional<Compra> encontrada = compraRepository.findByCodigoCompraForUpdate(claveUpper);
+        if (encontrada.isEmpty()) {
+            String parteNumerica = claveUpper.startsWith("TR-") ? claveUpper.substring(3) : clave;
+            try {
+                Integer idNumerico = Integer.valueOf(parteNumerica);
+                encontrada = compraRepository.findByIdForUpdate(idNumerico);
             } catch (NumberFormatException ignored) {
                 // Seguirá hacia 404
             }
