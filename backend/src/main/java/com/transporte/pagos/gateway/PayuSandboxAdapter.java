@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Adaptador de PayU Latam (Colombia) en SANDBOX. Solo se activa con app.pasarela.proveedor=payu.
- * Versión actual: tarjeta, PSE y consulta de estado. El reembolso queda pendiente.
+ * Versión actual: tarjeta, PSE, consulta de estado y reembolso.
  */
 @Component
 @Primary
@@ -179,14 +179,7 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
     @Override
     public ResultadoPasarela consultarEstado(String refPasarela, OffsetDateTime creadoEn) {
         try {
-            ObjectNode raiz = mapper.createObjectNode();
-            raiz.put("language", "es");
-            raiz.put("command", "ORDER_DETAIL_BY_REFERENCE_CODE");
-            raiz.put("test", true);
-            raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
-            raiz.putObject("details").put("referenceCode", refPasarela);
-
-            JsonNode resp = post(REPORTES_URL, raiz);
+            JsonNode resp = post(REPORTES_URL, detallePorReferencia(refPasarela));
             String estado = resp.path("result").path("payload").path(0)
                     .path("transactions").path(0).path("transactionResponse").path("state").asText("PENDING");
             return new ResultadoPasarela(mapearEstado(estado), refPasarela, mensajeSiFalla(estado));
@@ -197,8 +190,68 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
 
     @Override
     public ResultadoPasarela reembolsar(String refPasarelaOriginal, BigDecimal valor) {
-        return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
-                "Reembolso con PayU aún no está implementado.");
+        try {
+            if (refPasarelaOriginal == null || refPasarelaOriginal.isBlank()) {
+                return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
+                        "No hay referencia del pago original para reembolsar.");
+            }
+            if (valor == null || valor.signum() <= 0) {
+                return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
+                        "El valor a reembolsar debe ser mayor que cero.");
+            }
+
+            // 1) Buscar la orden y la transacción originales a partir del referenceCode.
+            JsonNode detalle = post(REPORTES_URL, detallePorReferencia(refPasarelaOriginal));
+            JsonNode orden = detalle.path("result").path("payload").path(0);
+            String orderId = orden.path("id").asText("");
+            String txId = orden.path("transactions").path(0).path("id").asText("");
+            if (orderId.isBlank() || txId.isBlank()) {
+                return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
+                        "No se encontró la transacción original en PayU.");
+            }
+
+            // 2) Enviar el reembolso.
+            long monto = valor.setScale(0, RoundingMode.HALF_UP).longValue();
+            ObjectNode raiz = mapper.createObjectNode();
+            raiz.put("language", "es");
+            raiz.put("command", "SUBMIT_TRANSACTION");
+            raiz.put("test", true);
+            raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
+
+            ObjectNode tx = raiz.putObject("transaction");
+            tx.putObject("order").put("id", orderId);
+            tx.put("type", "REFUND");
+            tx.put("reason", "Cancelación de tiquete");
+            tx.put("parentTransactionId", txId);
+            // Reembolso parcial (90 % / 50 %). SIN VERIFICAR contra PayU: probar en sandbox.
+            tx.putObject("additionalValues").putObject("TX_VALUE")
+                    .put("value", monto).put("currency", "COP");
+
+            JsonNode resp = post(PAGOS_URL, raiz);
+            JsonNode tr = resp.path("transactionResponse");
+            String estado = tr.path("state").asText("");
+
+            String mensaje = mensajeSiFalla(estado);
+            if (mensaje != null) {
+                String detalleError = resp.path("error").asText("");
+                if (detalleError.isBlank()) detalleError = tr.path("responseCode").asText("");
+                if (!detalleError.isBlank()) mensaje = mensaje + " " + detalleError;
+            }
+            return new ResultadoPasarela(mapearEstado(estado), refPasarelaOriginal, mensaje);
+        } catch (Exception e) {
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
+                    "Error con PayU en el reembolso: " + e.getMessage());
+        }
+    }
+
+    private ObjectNode detallePorReferencia(String referencia) {
+        ObjectNode raiz = mapper.createObjectNode();
+        raiz.put("language", "es");
+        raiz.put("command", "ORDER_DETAIL_BY_REFERENCE_CODE");
+        raiz.put("test", true);
+        raiz.putObject("merchant").put("apiKey", apiKey).put("apiLogin", apiLogin);
+        raiz.putObject("details").put("referenceCode", referencia);
+        return raiz;
     }
 
     private JsonNode post(String url, ObjectNode cuerpo) throws Exception {
