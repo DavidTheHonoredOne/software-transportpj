@@ -165,5 +165,5 @@ Tienen valor por defecto en el código y no están en `application.yml`:
 
 - Tarjeta y consulta de estado: implementados.
 - PSE: implementado, **sin probar aún contra PayU real**.
-- Reembolso con PayU: pendiente (responde "no implementado").
+- Reembolso con PayU: implementado, **sin probar aún contra PayU real** (en especial el reembolso parcial del 90 % y 50 %).
 - Pruebas unitarias y redirección a `redirectUrl` en el frontend: pendientes.
