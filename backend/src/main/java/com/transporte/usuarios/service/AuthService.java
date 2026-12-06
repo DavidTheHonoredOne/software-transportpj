@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.ApiException;
 import com.transporte.common.FechaColombia;
+import com.transporte.notificaciones.CorreoRecuperacion;
 import com.transporte.usuarios.domain.RolUsuario;
 import com.transporte.usuarios.domain.TipoDocumento;
 import com.transporte.usuarios.domain.TokenRecuperacion;
@@ -20,13 +21,6 @@ import com.transporte.usuarios.repository.TokenRecuperacionRepository;
 import com.transporte.usuarios.repository.UsuarioRepository;
 import com.transporte.usuarios.security.JwtService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -36,7 +30,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,8 +49,9 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventoPublisher;
     private final String googleClientId;
-    private final HttpClient httpClient;
+    private final GoogleTokenVerifier googleTokenVerifier;
 
     public AuthService(
             UsuarioRepository usuarioRepository,
@@ -64,6 +59,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
+            ApplicationEventPublisher eventoPublisher,
             @Value("${app.google.client-id:}") String googleClientId
     ) {
         this.usuarioRepository = usuarioRepository;
@@ -71,10 +67,13 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
+        this.eventoPublisher = eventoPublisher;
         this.googleClientId = googleClientId != null ? googleClientId.trim() : "";
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+        this.googleTokenVerifier = this.googleClientId.isEmpty() ? null : new GoogleTokenVerifier(this.googleClientId);
+        if (this.googleClientId.isEmpty()) {
+            log.warn("GOOGLE_CLIENT_ID no configurado: el login con Google usará el modo simulado de desarrollo "
+                    + "y las cuentas ADMIN no podrán autenticarse por este medio.");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -169,6 +168,10 @@ public class AuthService {
                     creado.setFechaRegistro(FechaColombia.ahora());
                     return usuarioRepository.save(creado);
                 });
+        // El fallback local no verifica firma: nunca debe autenticar cuentas administrativas.
+        if (googleTokenVerifier == null && usuario.getRol() == RolUsuario.ADMIN) {
+            throw ApiException.unauthorized("CREDENCIALES_INVALIDAS", "Google no confirmó tu identidad.");
+        }
         return crearSesion(usuario);
     }
 
@@ -193,8 +196,8 @@ public class AuthService {
             token.setExpiraEn(FechaColombia.ahora().plusMinutes(VENCE_RECUPERACION_MIN));
             token.setUsado(Boolean.FALSE);
             tokenRepository.save(token);
-            log.info("[RECUPERACION CONTRASENA] Enlace para {}: /recuperar?token={}",
-                    usuario.getCorreo(), token.getToken());
+            eventoPublisher.publishEvent(new CorreoRecuperacion(
+                    usuario.getCorreo(), usuario.getNombre(), token.getToken()));
         });
 
         return new RecuperarResponse(enmascararCorreo(correo), VENCE_RECUPERACION_MIN);
@@ -234,34 +237,9 @@ public class AuthService {
     }
 
     private GooglePerfil validarCredencialGoogle(String credencial) {
-        if (!googleClientId.isEmpty()) {
-            try {
-                String encoded = URLEncoder.encode(credencial, StandardCharsets.UTF_8);
-                HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create("https://oauth2.googleapis.com/tokeninfo?id_token=" + encoded))
-                        .timeout(Duration.ofSeconds(5))
-                        .GET()
-                        .build();
-                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-                if (resp.statusCode() != 200) {
-                    throw new ApiException(HttpStatus.UNAUTHORIZED, "CREDENCIALES_INVALIDAS",
-                            "Google no confirmó tu identidad.");
-                }
-                JsonNode json = objectMapper.readTree(resp.body());
-                String aud = json.path("aud").asText("");
-                String emailVerified = json.path("email_verified").asText("false");
-                String email = normalizarCorreo(json.path("email").asText(""));
-                if (!googleClientId.equals(aud) || !"true".equalsIgnoreCase(emailVerified) || email.isEmpty()) {
-                    throw ApiException.unauthorized("CREDENCIALES_INVALIDAS", "Google no confirmó tu identidad.");
-                }
-                String nombres = json.path("given_name").asText("Usuario");
-                String apellidos = json.path("family_name").asText("Google");
-                return new GooglePerfil(email, nombres, apellidos);
-            } catch (ApiException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                throw ApiException.unauthorized("CREDENCIALES_INVALIDAS", "Google no pudo confirmar tu identidad.");
-            }
+        if (googleTokenVerifier != null) {
+            GoogleTokenVerifier.GooglePerfil perfil = googleTokenVerifier.verificar(credencial);
+            return new GooglePerfil(perfil.correo(), perfil.nombres(), perfil.apellidos());
         }
 
         // Entorno local sin GOOGLE_CLIENT_ID: soporta credencial simulada del frontend o payload JWT controlado.

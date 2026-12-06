@@ -5,6 +5,7 @@ import com.transporte.common.FechaColombia;
 import com.transporte.logistica.domain.EstadoSilla;
 import com.transporte.logistica.domain.Silla;
 import com.transporte.logistica.repository.SillaRepository;
+import com.transporte.notificaciones.ComprobanteCompra;
 import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.MetodoPago;
 import com.transporte.pagos.domain.Pago;
@@ -24,17 +25,26 @@ import com.transporte.reservas.repository.CompraRepository;
 import com.transporte.reservas.repository.TiqueteRepository;
 import com.transporte.reservas.service.ExpiracionReservasService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PagoService {
+
+    private static final Logger log = LoggerFactory.getLogger(PagoService.class);
+    private static final DateTimeFormatter FECHA_SALIDA = DateTimeFormatter
+            .ofPattern("EEEE, d 'de' MMMM 'de' yyyy, h:mm a", Locale.forLanguageTag("es-CO"));
 
     private final PagoRepository pagoRepository;
     private final CompraRepository compraRepository;
@@ -42,6 +52,7 @@ public class PagoService {
     private final SillaRepository sillaRepository;
     private final AdaptadorPasarela adaptadorPasarela;
     private final ExpiracionReservasService expiracionReservasService;
+    private final ApplicationEventPublisher eventoPublisher;
 
     public PagoService(
             PagoRepository pagoRepository,
@@ -49,7 +60,8 @@ public class PagoService {
             TiqueteRepository tiqueteRepository,
             SillaRepository sillaRepository,
             AdaptadorPasarela adaptadorPasarela,
-            ExpiracionReservasService expiracionReservasService
+            ExpiracionReservasService expiracionReservasService,
+            ApplicationEventPublisher eventoPublisher
     ) {
         this.pagoRepository = pagoRepository;
         this.compraRepository = compraRepository;
@@ -57,6 +69,7 @@ public class PagoService {
         this.sillaRepository = sillaRepository;
         this.adaptadorPasarela = adaptadorPasarela;
         this.expiracionReservasService = expiracionReservasService;
+        this.eventoPublisher = eventoPublisher;
     }
 
     @Transactional
@@ -186,6 +199,44 @@ public class PagoService {
             sillaRepository.flush();
         }
         expiracionReservasService.sincronizarSillasLibres(idViaje);
+
+        notificarComprobanteCompra(compra, tiquetes, codigoCompra);
+    }
+
+    private void notificarComprobanteCompra(Compra compra, List<Tiquete> tiquetes, String codigoCompra) {
+        try {
+            List<String> detalle = tiquetes.stream()
+                    .map(t -> "Silla " + t.getSilla().getNumSilla()
+                            + " - " + t.getNombrePasajero()
+                            + " - Código " + t.getCodigo())
+                    .toList();
+            String nombre = (compra.getUsuario().getNombre() + " "
+                    + compra.getUsuario().getApellido()).trim();
+            ComprobanteCompra comprobante = new ComprobanteCompra(
+                    compra.getUsuario().getCorreo(),
+                    nombre,
+                    codigoCompra,
+                    compra.getViaje().getRuta().getTerminalOrigen().getCiudad(),
+                    compra.getViaje().getRuta().getTerminalDestino().getCiudad(),
+                    formatearFechaSalida(compra.getViaje().getFechaSalida()),
+                    FechaColombia.aPesos(compra.getTotal()),
+                    detalle
+            );
+            // Se publica dentro de la transacción; el listener envía el correo tras el commit.
+            eventoPublisher.publishEvent(comprobante);
+        } catch (Exception ex) {
+            // El comprobante nunca debe interrumpir la confirmación de la compra.
+            log.warn("No se pudo preparar el comprobante de la compra {}: {}",
+                    codigoCompra, ex.getMessage());
+        }
+    }
+
+    private static String formatearFechaSalida(OffsetDateTime fechaSalida) {
+        if (fechaSalida == null) {
+            return "";
+        }
+        String texto = fechaSalida.atZoneSameInstant(FechaColombia.ZONE_BOGOTA).format(FECHA_SALIDA);
+        return Character.toUpperCase(texto.charAt(0)) + texto.substring(1);
     }
 
     private static void validarYAsignarPasajeros(List<PasajeroPagoRequest> pasajeros, List<Tiquete> tiquetes) {
