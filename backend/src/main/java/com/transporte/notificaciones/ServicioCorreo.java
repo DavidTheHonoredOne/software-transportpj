@@ -1,6 +1,5 @@
 package com.transporte.notificaciones;
 
-import java.util.List;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,7 +86,8 @@ public class ServicioCorreo {
 
         JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
         if (mailSender == null) {
-            registrarEnConsola(correoDestino, asunto, cuerpo);
+            log.error("[CORREO] No hay JavaMailSender disponible para enviar '{}' a {}.",
+                    asunto, correoDestino);
             return;
         }
 
@@ -102,9 +102,9 @@ public class ServicioCorreo {
             mailSender.send(mensaje);
             log.info("[CORREO ENVIADO] '{}' a {}", asunto, correoDestino);
         } catch (Exception ex) {
-            log.warn("[CORREO] Falló el envío a {}: {}. Se conserva el contenido en consola.",
-                    correoDestino, ex.getMessage());
-            registrarEnConsola(correoDestino, asunto, cuerpo);
+            // No se imprime el cuerpo ni el enlace de recuperación: puede contener tokens.
+            log.error("[CORREO] Falló el envío de '{}' a {}: {}",
+                    asunto, correoDestino, ex.toString());
         }
     }
 
@@ -130,20 +130,5 @@ public class ServicioCorreo {
 
     private static boolean isBlank(String texto) {
         return texto == null || texto.trim().isEmpty();
-    }
-
-    public record ComprobanteCompra(
-            String correoDestino,
-            String nombreComprador,
-            String codigoCompra,
-            String origen,
-            String destino,
-            String fechaSalida,
-            long total,
-            List<String> detalleTiquetes
-    ) {
-        public ComprobanteCompra {
-            detalleTiquetes = detalleTiquetes == null ? List.of() : List.copyOf(detalleTiquetes);
-        }
     }
 }

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.ApiException;
 import com.transporte.common.FechaColombia;
-import com.transporte.notificaciones.ServicioCorreo;
+import com.transporte.notificaciones.CorreoRecuperacion;
 import com.transporte.usuarios.domain.RolUsuario;
 import com.transporte.usuarios.domain.TipoDocumento;
 import com.transporte.usuarios.domain.TokenRecuperacion;
@@ -27,7 +27,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int VENCE_RECUPERACION_MIN = 30;
     private static final Pattern EMAIL_REGEX = Pattern.compile("^\\S+@\\S+\\.\\S+$");
     private static final Pattern MAYUSCULA_REGEX = Pattern.compile("[A-Z]");
@@ -45,7 +49,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
-    private final ServicioCorreo servicioCorreo;
+    private final ApplicationEventPublisher eventoPublisher;
     private final String googleClientId;
     private final GoogleTokenVerifier googleTokenVerifier;
 
@@ -55,7 +59,7 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
-            ServicioCorreo servicioCorreo,
+            ApplicationEventPublisher eventoPublisher,
             @Value("${app.google.client-id:}") String googleClientId
     ) {
         this.usuarioRepository = usuarioRepository;
@@ -63,9 +67,13 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
-        this.servicioCorreo = servicioCorreo;
+        this.eventoPublisher = eventoPublisher;
         this.googleClientId = googleClientId != null ? googleClientId.trim() : "";
         this.googleTokenVerifier = this.googleClientId.isEmpty() ? null : new GoogleTokenVerifier(this.googleClientId);
+        if (this.googleClientId.isEmpty()) {
+            log.warn("GOOGLE_CLIENT_ID no configurado: el login con Google usará el modo simulado de desarrollo "
+                    + "y las cuentas ADMIN no podrán autenticarse por este medio.");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -160,6 +168,10 @@ public class AuthService {
                     creado.setFechaRegistro(FechaColombia.ahora());
                     return usuarioRepository.save(creado);
                 });
+        // El fallback local no verifica firma: nunca debe autenticar cuentas administrativas.
+        if (googleTokenVerifier == null && usuario.getRol() == RolUsuario.ADMIN) {
+            throw ApiException.unauthorized("CREDENCIALES_INVALIDAS", "Google no confirmó tu identidad.");
+        }
         return crearSesion(usuario);
     }
 
@@ -184,8 +196,8 @@ public class AuthService {
             token.setExpiraEn(FechaColombia.ahora().plusMinutes(VENCE_RECUPERACION_MIN));
             token.setUsado(Boolean.FALSE);
             tokenRepository.save(token);
-            servicioCorreo.enviarRecuperacionContrasena(
-                    usuario.getCorreo(), usuario.getNombre(), token.getToken());
+            eventoPublisher.publishEvent(new CorreoRecuperacion(
+                    usuario.getCorreo(), usuario.getNombre(), token.getToken()));
         });
 
         return new RecuperarResponse(enmascararCorreo(correo), VENCE_RECUPERACION_MIN);
