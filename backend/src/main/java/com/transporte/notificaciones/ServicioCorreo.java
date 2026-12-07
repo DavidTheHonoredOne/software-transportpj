@@ -1,7 +1,16 @@
 package com.transporte.notificaciones;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.mail.internet.MimeMessage;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -10,6 +19,7 @@ import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -17,34 +27,84 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
 /**
- * Envía correos reales cuando hay credenciales SMTP configuradas.
- * Si faltan, conserva el modo consola imprimiendo el contenido en los logs.
+ * Envía correos reales por API HTTP de Brevo (HTTPS 443) o por SMTP cuando hay credenciales configuradas.
+ * Si faltan ambos, conserva el modo consola imprimiendo el contenido en los logs.
  */
 @Service
 public class ServicioCorreo {
 
     private static final Logger log = LoggerFactory.getLogger(ServicioCorreo.class);
+    private static final String BREVO_BASE_URL_DEFECTO = "https://api.brevo.com/v3";
+    private static final String FROM_EMAIL_DEFECTO = "kamino.notificaciones@gmail.com";
+    private static final String FROM_NAME_DEFECTO = "Kamino";
+    private static final Duration TIMEOUT_CONEXION = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(15);
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
     private final String host;
     private final String username;
     private final String password;
     private final String remitente;
     private final String frontendUrl;
+    private final String brevoApiKey;
+    private final String brevoBaseUrl;
+    private final String fromEmail;
+    private final String fromName;
 
     public ServicioCorreo(
             ObjectProvider<JavaMailSender> mailSenderProvider,
+            String host,
+            String username,
+            String password,
+            String frontendUrl
+    ) {
+        this(
+                mailSenderProvider,
+                new ObjectMapper(),
+                host,
+                username,
+                password,
+                frontendUrl,
+                "",
+                BREVO_BASE_URL_DEFECTO,
+                isBlank(username) ? FROM_EMAIL_DEFECTO : username.trim(),
+                FROM_NAME_DEFECTO
+        );
+    }
+
+    @Autowired
+    public ServicioCorreo(
+            ObjectProvider<JavaMailSender> mailSenderProvider,
+            ObjectMapper objectMapper,
             @Value("${spring.mail.host:}") String host,
             @Value("${spring.mail.username:}") String username,
             @Value("${spring.mail.password:}") String password,
-            @Value("${app.frontend-url:http://localhost:5173}") String frontendUrl
+            @Value("${app.frontend-url:http://localhost:5173}") String frontendUrl,
+            @Value("${app.correo.brevo.api-key:}") String brevoApiKey,
+            @Value("${app.correo.brevo.base-url:" + BREVO_BASE_URL_DEFECTO + "}") String brevoBaseUrl,
+            @Value("${app.correo.from-email:" + FROM_EMAIL_DEFECTO + "}") String fromEmail,
+            @Value("${app.correo.from-name:" + FROM_NAME_DEFECTO + "}") String fromName
     ) {
         this.mailSenderProvider = mailSenderProvider;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(TIMEOUT_CONEXION)
+                .build();
         this.host = host == null ? "" : host.trim();
         this.username = username == null ? "" : username.trim();
         this.password = password == null ? "" : password.trim();
         this.remitente = this.username;
         this.frontendUrl = quitarBarraFinal(frontendUrl);
+        this.brevoApiKey = brevoApiKey == null ? "" : brevoApiKey.trim();
+        this.brevoBaseUrl = isBlank(brevoBaseUrl)
+                ? BREVO_BASE_URL_DEFECTO
+                : quitarBarraFinal(brevoBaseUrl);
+        this.fromEmail = !isBlank(fromEmail)
+                ? fromEmail.trim()
+                : (!this.username.isBlank() ? this.username : FROM_EMAIL_DEFECTO);
+        this.fromName = isBlank(fromName) ? FROM_NAME_DEFECTO : fromName.trim();
     }
 
     public void enviarRecuperacionContrasena(String correoDestino, String nombre, String token) {
@@ -351,6 +411,10 @@ public class ServicioCorreo {
             log.warn("[CORREO] No se envía '{}': el destinatario está vacío.", asunto);
             return;
         }
+        if (brevoConfigurado()) {
+            enviarConBrevo(correoDestino.trim(), asunto, cuerpo, html, textoPlano);
+            return;
+        }
         if (!smtpConfigurado()) {
             registrarEnConsola(correoDestino, asunto, textoPlano != null ? textoPlano : cuerpo);
             return;
@@ -395,6 +459,106 @@ public class ServicioCorreo {
             log.error("[CORREO] Falló el envío de '{}' a {}: {}",
                     asunto, correoDestino, ex.toString());
         }
+    }
+
+    private void enviarConBrevo(
+            String correoDestino,
+            String asunto,
+            String cuerpo,
+            boolean html,
+            String textoPlano
+    ) {
+        try {
+            ObjectNode payload = objectMapper.createObjectNode();
+            ObjectNode sender = payload.putObject("sender");
+            sender.put("name", fromName);
+            sender.put("email", fromEmail);
+
+            ArrayNode destinatarios = payload.putArray("to");
+            destinatarios.addObject().put("email", correoDestino);
+
+            payload.put("subject", asunto);
+            if (html) {
+                payload.put("htmlContent", cuerpo);
+                if (textoPlano != null) {
+                    payload.put("textContent", textoPlano);
+                }
+            } else {
+                payload.put("textContent", textoPlano != null ? textoPlano : cuerpo);
+            }
+
+            String json = objectMapper.writeValueAsString(payload);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(brevoBaseUrl + "/smtp/email"))
+                    .timeout(TIMEOUT_PETICION)
+                    .header("api-key", brevoApiKey)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) {
+                log.info("[CORREO ENVIADO BREVO] '{}' a {}", asunto, correoDestino);
+                return;
+            }
+            log.error("[CORREO BREVO] Falló el envío de '{}' a {}: HTTP {} ({})",
+                    asunto, correoDestino, status, resumirErrorBrevo(response.body()));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.error("[CORREO BREVO] Falló el envío de '{}' a {}: petición interrumpida",
+                    asunto, correoDestino);
+        } catch (Exception ex) {
+            // Nunca se registra api-key, cuerpo ni enlaces con tokens.
+            log.error("[CORREO BREVO] Falló el envío de '{}' a {}: {} ({})",
+                    asunto, correoDestino, ex.getClass().getSimpleName(),
+                    sanitizarMensajeLog(ex.getMessage()));
+        }
+    }
+
+    private boolean brevoConfigurado() {
+        return !brevoApiKey.isBlank();
+    }
+
+    private String resumirErrorBrevo(String body) {
+        if (isBlank(body)) {
+            return "sin detalle";
+        }
+        String resumen;
+        try {
+            JsonNode nodo = objectMapper.readTree(body);
+            String codigo = nodo.path("code").asText("");
+            String mensaje = nodo.path("message").asText("");
+            if (!codigo.isBlank() && !mensaje.isBlank()) {
+                resumen = codigo + ": " + mensaje;
+            } else if (!mensaje.isBlank()) {
+                resumen = mensaje;
+            } else if (!codigo.isBlank()) {
+                resumen = codigo;
+            } else {
+                resumen = "error HTTP de Brevo";
+            }
+        } catch (Exception ex) {
+            resumen = "error HTTP de Brevo";
+        }
+        return sanitizarMensajeLog(resumen);
+    }
+
+    private String sanitizarMensajeLog(String texto) {
+        if (isBlank(texto)) {
+            return "sin detalle";
+        }
+        String limpio = texto.replace('\r', ' ').replace('\n', ' ').trim();
+        if (!brevoApiKey.isBlank()) {
+            limpio = limpio.replace(brevoApiKey, "[REDACTED]");
+        }
+        limpio = limpio.replaceAll("token=[^&\\s]+", "token=[REDACTED]");
+        if (limpio.length() > 120) {
+            limpio = limpio.substring(0, 120) + "...";
+        }
+        return limpio;
     }
 
     private boolean smtpConfigurado() {
