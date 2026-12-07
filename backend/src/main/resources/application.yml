@@ -50,6 +50,12 @@ server:
 
 app:
   frontend-url: ${APP_FRONTEND_URL:http://localhost:5173}
+  correo:
+    from-email: ${APP_MAIL_FROM_EMAIL:${SPRING_MAIL_USERNAME:kamino.notificaciones@gmail.com}}
+    from-name: ${APP_MAIL_FROM_NAME:Kamino}
+    brevo:
+      api-key: ${BREVO_API_KEY:}
+      base-url: ${BREVO_BASE_URL:https://api.brevo.com/v3}
   jwt:
     secret: ${JWT_SECRET:kamino-super-secret-jwt-key-2026-transporte-intermunicipal-hmac256}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
