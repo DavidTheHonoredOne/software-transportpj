@@ -1,10 +1,21 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { compraApi, limpiarContextoPagoPendiente, tienePagoPendienteParaReserva } from '@/api/compra'
+import { useNavigate } from 'react-router'
+import {
+  compraApi,
+  extraerDetallePagoPendiente,
+  formatearCodigoCompra,
+  guardarContextoPagoPendiente,
+  leerContextoPagoPendiente,
+  limpiarContextoPagoPendiente,
+  tienePagoPendienteParaReserva,
+  urlRetomarPago,
+} from '@/api/compra'
 import { leerErrorApi } from '@/api/client'
 import { useCompraStore } from '@/store/compraStore'
 import { useSesionStore } from '@/store/sesionStore'
 import { emitirToast } from '@/lib/toasts'
+import type { DetallePagoPendiente } from '@/types'
 import { claveMapa } from './useViaje'
 import { useSegundosRestantes } from './useSegundosRestantes'
 
@@ -21,6 +32,7 @@ export interface AvisoSillas {
  * las siguientes la actualizan sin reiniciar el tiempo, y quitar todas la libera.
  */
 export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]) => void) {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
   const reservaGuardada = useCompraStore((s) => s.reserva)
@@ -28,6 +40,8 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   const limpiar = useCompraStore((s) => s.limpiar)
   const [aviso, setAviso] = useState<AvisoSillas | null>(null)
   const [vencidaEnServidor, setVencidaEnServidor] = useState(false)
+  const [pagoPendienteError, setPagoPendienteError] = useState<DetallePagoPendiente | null>(null)
+  const [errorCancelacion, setErrorCancelacion] = useState<string | null>(null)
 
   const reserva = reservaGuardada?.viajeId === viajeId ? reservaGuardada : null
 
@@ -48,12 +62,21 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
     }
   }, [reservaGuardada, viajeId, usuarioId, limpiar, queryClient])
 
-  // Al recargar la página se confirma con el servidor que la reserva sigue activa.
+  // Al cargar o volver a la página se confirma con el servidor que la reserva sigue activa y si tiene pago pendiente.
   const verificacion = useQuery({
     queryKey: ['reservas', reserva?.id],
     queryFn: () => compraApi.obtenerReserva(reserva!.id),
     enabled: !!reserva,
-    staleTime: Infinity,
+    staleTime: 0,
+    retry: false,
+  })
+
+  // Detecta pagos pendientes activos del usuario incluso si cerró la pestaña y perdió sessionStorage.
+  const pendientesUsuario = useQuery({
+    queryKey: ['pagos', 'pendientes'],
+    queryFn: () => compraApi.listarPagosPendientes(),
+    enabled: usuarioId !== null,
+    staleTime: 0,
     retry: false,
   })
 
@@ -62,17 +85,21 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
     void queryClient.invalidateQueries({ queryKey: ['viajes'] })
   }
 
+  const sillas = reserva?.sillas ?? []
+
   const mutacion = useMutation({
-    mutationFn: async (sillas: number[]) => {
-      if (!reserva) return compraApi.reservar(viajeId, sillas)
-      if (sillas.length === 0) {
+    mutationFn: async (nuevasSillas: number[]) => {
+      if (!reserva) return compraApi.reservar(viajeId, nuevasSillas)
+      if (nuevasSillas.length === 0) {
         await compraApi.liberar(reserva.id)
         return null
       }
-      return compraApi.cambiarSillas(reserva.id, sillas)
+      return compraApi.cambiarSillas(reserva.id, nuevasSillas)
     },
     onSuccess: (nueva, pedidas) => {
       setAviso(null)
+      setPagoPendienteError(null)
+      setErrorCancelacion(null)
       const agregada = nueva ? pedidas.find((s) => !sillas.includes(s)) : undefined
       if (agregada !== undefined) emitirToast(`Silla ${agregada} apartada para ti.`)
       if (nueva) guardarReserva(nueva)
@@ -87,13 +114,19 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
         setVencidaEnServidor(true)
         return
       }
-      const sillas = (error.detalles?.sillas as number[] | undefined) ?? []
-      setAviso({ mensaje: error.mensaje, sillas })
-      if (error.codigo === 'SILLA_OCUPADA') refrescarMapa()
+      if (error.codigo === 'PAGO_PENDIENTE') {
+        setErrorCancelacion(null)
+        setPagoPendienteError(extraerDetallePagoPendiente(error.detalles))
+        setAviso({ mensaje: error.mensaje, sillas: [] })
+        void queryClient.invalidateQueries({ queryKey: ['pagos', 'pendientes'] })
+        return
+      }
+      const sillasOcupadas = (error.detalles?.sillas as number[] | undefined) ?? []
+      setAviso({ mensaje: error.mensaje, sillas: sillasOcupadas })
+      if (error.codigo === 'SILLA_OCUPADA') void refrescarMapa()
     },
   })
 
-  const sillas = reserva?.sillas ?? []
   const segundos = useSegundosRestantes(reserva?.expiraEn)
   const errorVerificacion = verificacion.error ? leerErrorApi(verificacion.error) : null
   useEffect(() => {
@@ -108,8 +141,95 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
     errorVerificacion?.estado === 404
   const vencida = !!reserva && (segundos === 0 || vencidaEnServidor || expiradaAlVerificar)
 
+  const pendienteDesdeReserva = !vencida
+    ? extraerDetallePagoPendiente(verificacion.data?.pagoPendiente ?? verificacion.data?.detalles)
+    : null
+
+  const itemListaPendientes = !vencida
+    ? (pendientesUsuario.data?.find((p) => p.idViaje === viajeId) ?? pendientesUsuario.data?.[0] ?? null)
+    : null
+
+  const pendienteDesdeListado: DetallePagoPendiente | null = itemListaPendientes
+    ? {
+        idPago: itemListaPendientes.idPago,
+        codigoCompra: itemListaPendientes.codigoCompra,
+        metodo: itemListaPendientes.metodo,
+        urlPasarela: itemListaPendientes.urlPasarela,
+        expiraEn: itemListaPendientes.expiraEn,
+        total: itemListaPendientes.total,
+        idViaje: itemListaPendientes.idViaje,
+      }
+    : null
+
+  const pendienteDesdeStorage: DetallePagoPendiente | null = (() => {
+    if (vencida || !reserva || !tienePagoPendienteParaReserva(reserva.id, viajeId, usuarioId)) {
+      return null
+    }
+    const ctx = leerContextoPagoPendiente()
+    if (!ctx.pagoId) return null
+    return {
+      idPago: ctx.pagoId,
+      codigoCompra: ctx.codigoCompra ?? formatearCodigoCompra(reserva.id) ?? reserva.id,
+      metodo: 'PSE',
+      urlPasarela: ctx.redirectUrl,
+      expiraEn: reserva.expiraEn,
+      idViaje: viajeId,
+      reservaId: reserva.id,
+    }
+  })()
+
+  const pagoPendiente =
+    pagoPendienteError ?? pendienteDesdeReserva ?? pendienteDesdeListado ?? pendienteDesdeStorage
+
+  const mutacionCancelarPago = useMutation({
+    mutationFn: (idPago: string) => compraApi.cancelarPagoPendiente(idPago),
+    onSuccess: (respuesta) => {
+      setErrorCancelacion(null)
+      setPagoPendienteError(null)
+      setAviso(null)
+      limpiarContextoPagoPendiente()
+      limpiar()
+      onSillasCambiaron([])
+      void refrescarMapa()
+      refrescarDisponibilidad()
+      void queryClient.invalidateQueries({ queryKey: ['pagos', 'pendientes'] })
+      void queryClient.invalidateQueries({ queryKey: ['reservas'] })
+      void queryClient.invalidateQueries({ queryKey: ['compras'] })
+
+      if (respuesta.accion === 'APROBADO') {
+        emitirToast(respuesta.mensaje || '¡Tu pago ya fue aprobado! Tus tiquetes están listos.')
+        navigate('/mis-tiquetes', { replace: true })
+        return
+      }
+      emitirToast(respuesta.mensaje || 'Intento de pago cancelado. Ya puedes elegir tus sillas nuevamente.')
+    },
+    onError: (e) => {
+      setErrorCancelacion(leerErrorApi(e).mensaje)
+    },
+  })
+
+  const retomarPago = () => {
+    if (!pagoPendiente) return
+    const ctxPrevio = leerContextoPagoPendiente()
+    guardarContextoPagoPendiente({
+      pagoId: pagoPendiente.idPago,
+      compraId: reserva?.id ?? pagoPendiente.reservaId ?? pagoPendiente.codigoCompra,
+      codigoCompra: pagoPendiente.codigoCompra,
+      viajeId: pagoPendiente.idViaje ?? viajeId,
+      redirectUrl: pagoPendiente.urlPasarela ?? ctxPrevio.redirectUrl ?? null,
+      usuarioId,
+    })
+    navigate(urlRetomarPago(pagoPendiente.codigoCompra, pagoPendiente.idPago))
+  }
+
+  const cancelarPagoPendiente = () => {
+    if (!pagoPendiente || mutacionCancelarPago.isPending) return
+    setErrorCancelacion(null)
+    mutacionCancelarPago.mutate(pagoPendiente.idPago)
+  }
+
   const alternar = (silla: number) => {
-    if (mutacion.isPending || vencida) return
+    if (mutacion.isPending || mutacionCancelarPago.isPending || vencida) return
     const yaEsMia = sillas.includes(silla)
     if (!yaEsMia && sillas.length >= MAX_PASAJEROS) {
       setAviso({ mensaje: `Máximo ${MAX_PASAJEROS} pasajeros por compra.`, sillas: [] })
@@ -124,14 +244,19 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
     limpiarContextoPagoPendiente()
     limpiar()
     setVencidaEnServidor(false)
+    setPagoPendienteError(null)
+    setErrorCancelacion(null)
     setAviso(null)
     onSillasCambiaron([])
-    refrescarMapa()
+    void refrescarMapa()
   }
 
   /** El usuario abandona la compra: liberar las sillas para otros. */
   const abandonar = async () => {
     const idReserva = reserva?.id
+    if (pagoPendiente) {
+      return
+    }
     limpiar()
     if (idReserva) {
       await compraApi.liberar(idReserva).catch(() => undefined)
@@ -145,6 +270,11 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
     segundos,
     vencida,
     aviso,
+    pagoPendiente,
+    cancelandoPago: mutacionCancelarPago.isPending,
+    errorCancelacion,
+    retomarPago,
+    cancelarPagoPendiente,
     cerrarAviso: () => setAviso(null),
     alternar,
     procesando: mutacion.isPending ? mutacion.variables : null,

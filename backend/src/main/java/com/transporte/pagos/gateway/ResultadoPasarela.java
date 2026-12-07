@@ -6,9 +6,14 @@ public record ResultadoPasarela(
         EstadoPago estado,
         String referencia,
         String mensaje,
-        String redirectUrl
+        String redirectUrl,
+        boolean enProcesoBancario
 ) {
     public ResultadoPasarela(EstadoPago estado, String referencia, String mensaje) {
-        this(estado, referencia, mensaje, null);
+        this(estado, referencia, mensaje, null, false);
+    }
+
+    public ResultadoPasarela(EstadoPago estado, String referencia, String mensaje, String redirectUrl) {
+        this(estado, referencia, mensaje, redirectUrl, false);
     }
 }

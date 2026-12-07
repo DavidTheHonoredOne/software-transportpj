@@ -62,7 +62,11 @@ public class PasarelaSimuladaAdapter implements AdaptadorPasarela {
         }
 
         String banco = solicitud.bancoPse() == null ? "" : solicitud.bancoPse().toLowerCase(Locale.ROOT);
-        String prefijo = banco.contains("rechaza") ? "SIM-PSE-REJ-" : "SIM-PSE-OK-";
+        String prefijo = banco.contains("rechaza")
+                ? "SIM-PSE-REJ-"
+                : (banco.contains("proceso") || banco.contains("in_process"))
+                        ? "SIM-PSE-INPROC-"
+                        : "SIM-PSE-OK-";
         return new ResultadoPasarela(
                 EstadoPago.PENDIENTE,
                 prefijo + sufijo,
@@ -75,7 +79,8 @@ public class PasarelaSimuladaAdapter implements AdaptadorPasarela {
         if (creadoEn != null) {
             long transcurrido = Duration.between(creadoEn, FechaColombia.ahora()).getSeconds();
             if (transcurrido < esperaPseSegundos) {
-                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null);
+                boolean enProceso = refPasarela != null && refPasarela.startsWith("SIM-PSE-INPROC-");
+                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null, null, enProceso);
             }
         }
         if (refPasarela != null && refPasarela.startsWith("SIM-PSE-REJ-")) {

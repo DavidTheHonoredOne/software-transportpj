@@ -39,6 +39,9 @@ public class Pago {
     @Column(name = "mensaje", length = 255)
     private String mensaje;
 
+    @Column(name = "url_pasarela", length = 512)
+    private String urlPasarela;
+
     @Column(name = "fecha_hora", nullable = false)
     private OffsetDateTime fechaHora;
 
@@ -114,6 +117,14 @@ public class Pago {
 
     public void setMensaje(String mensaje) {
         this.mensaje = mensaje;
+    }
+
+    public String getUrlPasarela() {
+        return urlPasarela;
+    }
+
+    public void setUrlPasarela(String urlPasarela) {
+        this.urlPasarela = urlPasarela;
     }
 
     public OffsetDateTime getFechaHora() {

@@ -6,6 +6,8 @@ import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.MetodoPago;
 import com.transporte.pagos.domain.Pago;
 import com.transporte.pagos.domain.TipoPago;
+import com.transporte.pagos.dto.CancelarPagoPendienteResponse;
+import com.transporte.pagos.dto.PagoPendienteResponse;
 import com.transporte.pagos.dto.PagoRequest;
 import com.transporte.pagos.dto.PagoResponse;
 import com.transporte.pagos.dto.PasajeroPagoRequest;
@@ -25,16 +27,26 @@ import com.transporte.reservas.service.ExpiracionReservasService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PagoService {
+
+    private static final Logger log = LoggerFactory.getLogger(PagoService.class);
+    private static final int MAX_URL_PASARELA = 512;
 
     private final PagoRepository pagoRepository;
     private final CompraRepository compraRepository;
@@ -42,6 +54,7 @@ public class PagoService {
     private final AdaptadorPasarela adaptadorPasarela;
     private final ExpiracionReservasService expiracionReservasService;
     private final SincronizadorPagoPendienteService sincronizadorPagoPendiente;
+    private final TransactionTemplate readOnlyTx;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -52,7 +65,8 @@ public class PagoService {
             TiqueteRepository tiqueteRepository,
             AdaptadorPasarela adaptadorPasarela,
             ExpiracionReservasService expiracionReservasService,
-            SincronizadorPagoPendienteService sincronizadorPagoPendiente
+            SincronizadorPagoPendienteService sincronizadorPagoPendiente,
+            PlatformTransactionManager transactionManager
     ) {
         this.pagoRepository = pagoRepository;
         this.compraRepository = compraRepository;
@@ -60,6 +74,8 @@ public class PagoService {
         this.adaptadorPasarela = adaptadorPasarela;
         this.expiracionReservasService = expiracionReservasService;
         this.sincronizadorPagoPendiente = sincronizadorPagoPendiente;
+        this.readOnlyTx = new TransactionTemplate(transactionManager);
+        this.readOnlyTx.setReadOnly(true);
     }
 
     @Transactional
@@ -83,8 +99,7 @@ public class PagoService {
             return sync.pagoAprobado();
         }
         if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
-            throw ApiException.conflict("PAGO_PENDIENTE",
-                    "Ya tienes un pago en proceso para esta reserva. Espera la respuesta de tu banco.");
+            throw conflictoPagoPendiente(idCompra);
         }
 
         Compra compra = compraRepository.findByIdForUpdate(idCompra)
@@ -101,8 +116,7 @@ public class PagoService {
         // Evita un doble cobro concurrente bajo el bloqueo FOR UPDATE de la compra.
         if (pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
                 idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).isPresent()) {
-            throw ApiException.conflict("PAGO_PENDIENTE",
-                    "Ya tienes un pago en proceso para esta reserva. Espera la respuesta de tu banco.");
+            throw conflictoPagoPendiente(idCompra);
         }
 
         MetodoPago metodo = parsearMetodo(req.metodo());
@@ -147,6 +161,7 @@ public class PagoService {
         pago.setEstado(resultado.estado());
         pago.setRefPasarela(resultado.referencia());
         pago.setMensaje(resultado.mensaje());
+        pago.setUrlPasarela(acortarUrl(resultado.redirectUrl()));
         pago.setFechaHora(FechaColombia.ahora());
         Pago guardado = pagoRepository.saveAndFlush(pago);
 
@@ -155,8 +170,9 @@ public class PagoService {
         }
 
         PagoResponse base = SincronizadorPagoPendienteService.toPagoResponse(guardado, compra);
+        String redirectUrl = resultado.redirectUrl() != null ? resultado.redirectUrl() : base.redirectUrl();
         return new PagoResponse(base.id(), base.estado(), base.compraId(),
-                base.mensaje(), resultado.redirectUrl());
+                base.mensaje(), redirectUrl);
     }
 
     @Transactional
@@ -197,6 +213,126 @@ public class PagoService {
         }
 
         return SincronizadorPagoPendienteService.toPagoResponse(pago, compra);
+    }
+
+    public List<PagoPendienteResponse> listarPagosPendientes(UsuarioAutenticado auth) {
+        expiracionReservasService.liberarReservasExpiradas();
+
+        Set<Integer> idsCompraCandidatos = readOnlyTx.execute(status ->
+                pagoRepository.findDetalleByUsuarioAndTipoAndEstado(
+                                auth.idUsuario(), TipoPago.COBRO, EstadoPago.PENDIENTE)
+                        .stream()
+                        .map(p -> p.getCompra().getIdCompra())
+                        .collect(Collectors.toCollection(LinkedHashSet::new))
+        );
+
+        if (idsCompraCandidatos != null) {
+            for (Integer idCompra : idsCompraCandidatos) {
+                try {
+                    sincronizadorPagoPendiente.sincronizarCompra(idCompra, auth.idUsuario(), null);
+                } catch (Exception ex) {
+                    log.warn("No se pudo sincronizar el pago pendiente de la compra {}: {}",
+                            idCompra, ex.getMessage());
+                }
+            }
+        }
+
+        expiracionReservasService.liberarReservasExpiradas();
+
+        List<PagoPendienteResponse> respuesta = readOnlyTx.execute(status -> {
+            List<Pago> pendientes = pagoRepository.findDetalleByUsuarioAndTipoAndEstado(
+                    auth.idUsuario(), TipoPago.COBRO, EstadoPago.PENDIENTE);
+            if (pendientes.isEmpty()) {
+                return List.of();
+            }
+
+            Map<Integer, Pago> pagoPorCompra = new LinkedHashMap<>();
+            for (Pago p : pendientes) {
+                Compra c = p.getCompra();
+                if (SincronizadorPagoPendienteService.esCompraReservadaVigente(c)) {
+                    pagoPorCompra.putIfAbsent(c.getIdCompra(), p);
+                }
+            }
+            if (pagoPorCompra.isEmpty()) {
+                return List.of();
+            }
+
+            Map<Integer, List<Integer>> sillasPorCompra = tiqueteRepository
+                    .findByCompraIdCompraInAndEstadoInOrderBySillaNumSillaAsc(
+                            pagoPorCompra.keySet(), List.of(EstadoTiquete.RESERVADO))
+                    .stream()
+                    .collect(Collectors.groupingBy(
+                            t -> t.getCompra().getIdCompra(),
+                            LinkedHashMap::new,
+                            Collectors.mapping(t -> t.getSilla().getNumSilla(), Collectors.toList())
+                    ));
+
+            List<PagoPendienteResponse> resultado = new ArrayList<>(pagoPorCompra.size());
+            for (Pago p : pagoPorCompra.values()) {
+                Compra c = p.getCompra();
+                List<Integer> sillas = sillasPorCompra.getOrDefault(c.getIdCompra(), List.of());
+                String urlPasarela = p.getMetodo() == MetodoPago.PSE && !isBlank(p.getUrlPasarela())
+                        ? p.getUrlPasarela()
+                        : null;
+                resultado.add(new PagoPendienteResponse(
+                        String.valueOf(p.getIdPago()),
+                        SincronizadorPagoPendienteService.codigoCompraDe(c),
+                        String.valueOf(c.getViaje().getIdViaje()),
+                        c.getViaje().getRuta().getTerminalOrigen().getCiudad(),
+                        c.getViaje().getRuta().getTerminalDestino().getCiudad(),
+                        FechaColombia.toIso(c.getViaje().getFechaSalida()),
+                        sillas,
+                        FechaColombia.aPesos(c.getTotal()),
+                        p.getMetodo().name(),
+                        p.getEstado().name(),
+                        urlPasarela,
+                        FechaColombia.toIso(p.getFechaHora()),
+                        FechaColombia.toIso(c.getExpiraEn())
+                ));
+            }
+            return resultado;
+        });
+
+        return respuesta != null ? respuesta : List.of();
+    }
+
+    public CancelarPagoPendienteResponse cancelarPagoPendiente(String idPagoTexto, UsuarioAutenticado auth) {
+        Integer idPago = parsearId(idPagoTexto, "El pago no existe.");
+        expiracionReservasService.liberarReservasExpiradas();
+
+        Integer idCompra = readOnlyTx.execute(status -> {
+            Pago pago = pagoRepository.findDetalleByIdPago(idPago)
+                    .filter(p -> p.getTipo() == TipoPago.COBRO)
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+            if (!pago.getCompra().getUsuario().getIdUsuario().equals(auth.idUsuario())) {
+                throw ApiException.forbidden("Este pago pertenece a otra cuenta.");
+            }
+            return pago.getCompra().getIdCompra();
+        });
+
+        return sincronizadorPagoPendiente.cancelarIntentoPendiente(idCompra, idPago, auth.idUsuario());
+    }
+
+    private ApiException conflictoPagoPendiente(Integer idCompra) {
+        Map<String, Object> detalles = compraRepository.findDetalleByIdCompra(idCompra)
+                .flatMap(compra -> pagoRepository
+                        .findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE)
+                        .map(pago -> SincronizadorPagoPendienteService.construirDetallesPagoPendiente(compra, pago)))
+                .orElse(Map.of());
+        return ApiException.conflict(
+                "PAGO_PENDIENTE",
+                "Ya tienes un pago en proceso para esta reserva. Espera la respuesta de tu banco.",
+                detalles
+        );
+    }
+
+    private static String acortarUrl(String url) {
+        if (isBlank(url)) {
+            return null;
+        }
+        String limpia = url.trim();
+        return limpia.length() <= MAX_URL_PASARELA ? limpia : limpia.substring(0, MAX_URL_PASARELA);
     }
 
     private static void validarYAsignarPasajeros(List<PasajeroPagoRequest> pasajeros, List<Tiquete> tiquetes) {

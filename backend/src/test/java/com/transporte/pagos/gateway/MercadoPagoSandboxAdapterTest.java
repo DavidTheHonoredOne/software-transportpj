@@ -291,6 +291,28 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(resFallback.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(resFallback.redirectUrl())
                 .isEqualTo("https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-fallback");
+
+        // Con URL pública https:// (producción) sí incluye auto_return=approved junto con back_urls
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        MercadoPagoSandboxAdapter adaptadorHttps = new MercadoPagoSandboxAdapter(
+                mapper,
+                baseUrl,
+                PUBLIC_KEY,
+                ACCESS_TOKEN,
+                "https://software-transportpj.vercel.app/pago/respuesta",
+                "1007",
+                SANDBOX_EMAIL
+        );
+        ResultadoPasarela resHttps = adaptadorHttps.cobrar(sol);
+        assertThat(resHttps.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        JsonNode prefHttps = preferencias.get(2);
+        assertThat(prefHttps.path("back_urls").path("success").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("back_urls").path("pending").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("back_urls").path("failure").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("auto_return").asText()).isEqualTo("approved");
     }
 
     @Test
@@ -372,9 +394,11 @@ class MercadoPagoSandboxAdapterTest {
 
         assertThat(rEmpty.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rEmpty.mensaje()).isNull();
+        assertThat(rEmpty.enProcesoBancario()).isFalse();
 
         assertThat(rPend.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rPend.mensaje()).isNull();
+        assertThat(rPend.enProcesoBancario()).isTrue();
     }
 
     @Test
@@ -405,12 +429,15 @@ class MercadoPagoSandboxAdapterTest {
 
         assertThat(r2.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(r2.mensaje()).isNull();
+        assertThat(r2.enProcesoBancario()).isTrue();
 
         assertThat(r3.estado()).isEqualTo(EstadoPago.RECHAZADO);
         assertThat(r3.mensaje()).contains("processing_error").hasSizeLessThanOrEqualTo(255);
+        assertThat(r3.enProcesoBancario()).isFalse();
 
         assertThat(r4.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(r4.mensaje()).isNotBlank().hasSizeLessThanOrEqualTo(255);
+        assertThat(r4.enProcesoBancario()).isTrue();
     }
 
     @Test

@@ -175,7 +175,7 @@ public class ReservaService {
         ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
                 idCompra, auth.idUsuario(), null);
         if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
-            throw conflictoPagoPendiente();
+            throw conflictoPagoPendiente(idCompra);
         }
 
         Compra compra = compraRepository.findByIdForUpdate(idCompra)
@@ -193,7 +193,7 @@ public class ReservaService {
             throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
         }
         if (tienePagoPendiente(idCompra)) {
-            throw conflictoPagoPendiente();
+            throw conflictoPagoPendiente(idCompra);
         }
 
         Integer idViaje = compra.getViaje().getIdViaje();
@@ -328,7 +328,16 @@ public class ReservaService {
                 .map(t -> t.getSilla().getNumSilla())
                 .toList();
 
-        return toReservaResponse(compra, sillas);
+        Map<String, Object> detallesPagoPendiente = null;
+        if (compra.getEstado() == EstadoCompra.PENDIENTE) {
+            detallesPagoPendiente = pagoRepository
+                    .findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                            idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE)
+                    .map(pago -> SincronizadorPagoPendienteService.construirDetallesPagoPendiente(compra, pago))
+                    .orElse(null);
+        }
+
+        return toReservaResponse(compra, sillas, detallesPagoPendiente);
     }
 
     @Transactional
@@ -345,7 +354,7 @@ public class ReservaService {
         ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
                 idCompra, auth.idUsuario(), null);
         if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
-            throw conflictoPagoPendiente();
+            throw conflictoPagoPendiente(idCompra);
         }
         if (sync.estado() == EstadoSincronizacion.RESUELTO_APROBADO) {
             throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
@@ -364,7 +373,7 @@ public class ReservaService {
             return;
         }
         if (tienePagoPendiente(idCompra)) {
-            throw conflictoPagoPendiente();
+            throw conflictoPagoPendiente(idCompra);
         }
 
         liberarCompraPendiente(compra);
@@ -381,7 +390,7 @@ public class ReservaService {
             ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
                     c.getIdCompra(), idUsuario, null);
             if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
-                throw conflictoPagoPendiente();
+                throw conflictoPagoPendiente(c.getIdCompra());
             }
             if (sync.estado() == EstadoSincronizacion.RESUELTO_APROBADO) {
                 throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
@@ -395,7 +404,7 @@ public class ReservaService {
                 entityManager.refresh(bloqueada);
                 if (bloqueada.getEstado() == EstadoCompra.PENDIENTE) {
                     if (tienePagoPendiente(bloqueada.getIdCompra())) {
-                        throw conflictoPagoPendiente();
+                        throw conflictoPagoPendiente(bloqueada.getIdCompra());
                     }
                     liberarCompraPendiente(bloqueada);
                     viajesAfectados.add(bloqueada.getViaje().getIdViaje());
@@ -412,10 +421,17 @@ public class ReservaService {
                 idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).isPresent();
     }
 
-    private static ApiException conflictoPagoPendiente() {
+    private ApiException conflictoPagoPendiente(Integer idCompra) {
+        Map<String, Object> detalles = compraRepository.findDetalleByIdCompra(idCompra)
+                .flatMap(compra -> pagoRepository
+                        .findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE)
+                        .map(pago -> SincronizadorPagoPendienteService.construirDetallesPagoPendiente(compra, pago)))
+                .orElse(Map.of());
         return ApiException.conflict(
                 "PAGO_PENDIENTE",
-                "Tienes un pago en proceso para esta reserva. Espera la confirmación antes de cambiar tus sillas."
+                "Tienes un pago en proceso para esta reserva. Espera la confirmación antes de cambiar tus sillas.",
+                detalles
         );
     }
 
@@ -463,6 +479,14 @@ public class ReservaService {
     }
 
     private static ReservaResponse toReservaResponse(Compra compra, List<Integer> sillas) {
+        return toReservaResponse(compra, sillas, null);
+    }
+
+    private static ReservaResponse toReservaResponse(
+            Compra compra,
+            List<Integer> sillas,
+            Map<String, Object> detallesPagoPendiente
+    ) {
         String estadoTexto = switch (compra.getEstado()) {
             case PENDIENTE -> "activa";
             case CONFIRMADA, CANCELADA -> "pagada";
@@ -475,7 +499,9 @@ public class ReservaService {
                 sillas,
                 FechaColombia.toIso(compra.getFechaHora()),
                 FechaColombia.toIso(compra.getExpiraEn()),
-                estadoTexto
+                estadoTexto,
+                detallesPagoPendiente,
+                detallesPagoPendiente
         );
     }
 
