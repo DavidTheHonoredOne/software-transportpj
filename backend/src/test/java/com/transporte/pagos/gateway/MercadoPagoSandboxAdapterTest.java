@@ -216,72 +216,72 @@ class MercadoPagoSandboxAdapterTest {
     }
 
     @Test
-    void cobrarPsePendienteDevuelveRedirectUrlYMapeaBancosBogotaYNequi() {
-        List<JsonNode> ordenesEnviadas = new ArrayList<>();
+    void cobrarPseCreaPreferenciaCheckoutProYDevuelveRedirectUrl() {
+        List<JsonNode> preferencias = new ArrayList<>();
+        AtomicReference<String> authHeader = new AtomicReference<>();
         AtomicReference<String> ultimoIdempotency = new AtomicReference<>();
 
-        server.createContext("/v1/orders", ex -> {
+        server.createContext("/checkout/preferences", ex -> {
+            assertThat(ex.getRequestMethod()).isEqualTo("POST");
+            authHeader.set(ex.getRequestHeaders().getFirst("Authorization"));
             ultimoIdempotency.set(ex.getRequestHeaders().getFirst("X-Idempotency-Key"));
-            ordenesEnviadas.add(leerJson(ex));
-            responderJson(ex, 201, """
-                    {
-                      "id": "ORDTST_PSE_1",
-                      "status": "action_required",
-                      "status_detail": "waiting_payment",
-                      "transactions": {
-                        "payments": [
-                          {
-                            "id": "PAY_PSE_1",
-                            "status": "action_required",
-                            "payment_method": {
-                              "id": "pse",
-                              "type": "bank_transfer",
-                              "ticket_url": "https://sandbox.banco.test/pse/autorizar/ORDTST_PSE_1"
-                            }
-                          }
-                        ]
-                      }
-                    }
-                    """);
+            JsonNode reqBody = leerJson(ex);
+            preferencias.add(reqBody);
+            if (preferencias.size() == 1) {
+                responderJson(ex, 201, """
+                        {
+                          "id": "3907696783-pref-sandbox",
+                          "init_point": "https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-sandbox",
+                          "sandbox_init_point": "https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-sandbox"
+                        }
+                        """);
+            } else {
+                responderJson(ex, 201, """
+                        {
+                          "id": "3907696783-pref-fallback",
+                          "init_point": "https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-fallback",
+                          "sandbox_init_point": ""
+                        }
+                        """);
+            }
         });
 
-        SolicitudCobroPasarela solBogota = new SolicitudCobroPasarela(
+        SolicitudCobroPasarela sol = new SolicitudCobroPasarela(
                 77, MetodoPago.PSE, new BigDecimal("80000"),
-                null, "Banco de Bogotá", "juridica",
-                "empresa@kamino.test", "Empresa SAS", "900123456",
-                null, null, null, null
-        );
-        ResultadoPasarela resBogota = adaptador.cobrar(solBogota);
-
-        assertThat(resBogota.estado()).isEqualTo(EstadoPago.PENDIENTE);
-        assertThat(resBogota.referencia()).isEqualTo("ORDTST_PSE_1");
-        assertThat(resBogota.redirectUrl()).isEqualTo("https://sandbox.banco.test/pse/autorizar/ORDTST_PSE_1");
-        assertThat(resBogota.mensaje()).isNull();
-        assertThat(ultimoIdempotency.get()).startsWith("kamino-pse-77-");
-
-        JsonNode ordBogota = ordenesEnviadas.get(0);
-        assertThat(ordBogota.path("total_amount").asText()).isEqualTo("80000");
-        assertThat(ordBogota.path("config").path("online").path("callback_url").asText())
-                .isEqualTo("http://localhost:5173/pago/respuesta");
-        assertThat(ordBogota.path("additional_info").path("payer.ip_address").asText()).isNotBlank();
-        assertThat(ordBogota.path("payer").path("entity_type").asText()).isEqualTo("association");
-        assertThat(ordBogota.path("payer").path("identification").path("type").asText()).isEqualTo("NIT");
-        assertThat(ordBogota.path("transactions").path("payments").path(0)
-                .path("payment_method").path("financial_institution").asText()).isEqualTo("1001");
-
-        SolicitudCobroPasarela solNequi = new SolicitudCobroPasarela(
-                78, MetodoPago.PSE, new BigDecimal("35000"),
-                null, "Nequi", "natural",
+                null, "Bancolombia", "natural",
                 "cliente@kamino.test", "Ana Gómez", "1090123456",
                 null, null, null, null
         );
-        ResultadoPasarela resNequi = adaptador.cobrar(solNequi);
-        assertThat(resNequi.estado()).isEqualTo(EstadoPago.PENDIENTE);
-        JsonNode ordNequi = ordenesEnviadas.get(1);
-        assertThat(ordNequi.path("payer").path("entity_type").asText()).isEqualTo("individual");
-        assertThat(ordNequi.path("payer").path("identification").path("type").asText()).isEqualTo("CC");
-        assertThat(ordNequi.path("transactions").path("payments").path(0)
-                .path("payment_method").path("financial_institution").asText()).isEqualTo("1507");
+        ResultadoPasarela res = adaptador.cobrar(sol);
+
+        assertThat(res.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(res.referencia()).startsWith("TRANSP-77-");
+        assertThat(res.redirectUrl())
+                .isEqualTo("https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-sandbox");
+        assertThat(res.mensaje()).isNull();
+        assertThat(authHeader.get()).isEqualTo("Bearer " + ACCESS_TOKEN);
+        assertThat(ultimoIdempotency.get()).startsWith("kamino-pse-77-");
+
+        JsonNode pref = preferencias.get(0);
+        assertThat(pref.path("items").path(0).path("title").asText()).isEqualTo("Compra Kamino #77");
+        assertThat(pref.path("items").path(0).path("quantity").asInt()).isEqualTo(1);
+        assertThat(pref.path("items").path(0).path("currency_id").asText()).isEqualTo("COP");
+        assertThat(pref.path("items").path(0).path("unit_price").asLong()).isEqualTo(80000L);
+        assertThat(pref.path("payer").path("email").asText()).isEqualTo(SANDBOX_EMAIL);
+        assertThat(pref.path("external_reference").asText()).isEqualTo(res.referencia());
+        assertThat(pref.path("statement_descriptor").asText()).isEqualTo("KAMINO");
+        assertThat(pref.path("payment_methods").path("default_payment_method_id").asText()).isEqualTo("pse");
+        assertThat(pref.path("payment_methods").path("excluded_payment_types")).hasSize(3);
+        assertThat(pref.path("back_urls").path("success").asText()).isEqualTo("http://localhost:5173/pago/respuesta");
+        assertThat(pref.path("back_urls").path("failure").asText()).isEqualTo("http://localhost:5173/pago/respuesta");
+        assertThat(pref.path("back_urls").path("pending").asText()).isEqualTo("http://localhost:5173/pago/respuesta");
+        assertThat(pref.has("auto_return")).isFalse();
+
+        // Respaldo a init_point cuando sandbox_init_point viene vacío
+        ResultadoPasarela resFallback = adaptador.cobrar(sol);
+        assertThat(resFallback.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(resFallback.redirectUrl())
+                .isEqualTo("https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-fallback");
     }
 
     @Test
@@ -302,21 +302,12 @@ class MercadoPagoSandboxAdapterTest {
     }
 
     @Test
-    void cobrarPsePendienteSinRedirectUrlDevuelveRechazado() {
-        server.createContext("/v1/orders", ex -> responderJson(ex, 201, """
+    void cobrarPseSinRedirectUrlDevuelveRechazado() {
+        server.createContext("/checkout/preferences", ex -> responderJson(ex, 201, """
                 {
-                  "id": "ORDTST_PSE_SIN_URL",
-                  "status": "processing",
-                  "status_detail": "in_process",
-                  "transactions": {
-                    "payments": [
-                      {
-                        "id": "PAY_PSE_2",
-                        "status": "processing",
-                        "payment_method": { "id": "pse", "type": "bank_transfer" }
-                      }
-                    ]
-                  }
+                  "id": "3907696783-pref-vacia",
+                  "init_point": "",
+                  "sandbox_init_point": ""
                 }
                 """));
 
@@ -332,6 +323,49 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(res.estado()).isEqualTo(EstadoPago.RECHAZADO);
         assertThat(res.redirectUrl()).isNull();
         assertThat(res.mensaje()).isNotBlank().hasSizeLessThanOrEqualTo(255);
+    }
+
+    @Test
+    void consultarEstadoPsePorExternalReferenceUsaPaymentsSearch() {
+        server.createContext("/v1/payments/search", ex -> {
+            assertThat(ex.getRequestMethod()).isEqualTo("GET");
+            assertThat(ex.getRequestHeaders().getFirst("Authorization")).isEqualTo("Bearer " + ACCESS_TOKEN);
+            String query = ex.getRequestURI().getRawQuery();
+            assertThat(query).contains("sort=date_created").contains("criteria=desc");
+            if (query.contains("external_reference=TRANSP-100-OK")) {
+                responderJson(ex, 200, """
+                        {"results":[{"id":1356769413,"status":"approved","status_detail":"accredited"}]}
+                        """);
+            } else if (query.contains("external_reference=TRANSP-100-REJ")) {
+                responderJson(ex, 200, """
+                        {"results":[{"id":1356769414,"status":"rejected","status_detail":"cc_rejected_other_reason"}]}
+                        """);
+            } else if (query.contains("external_reference=TRANSP-100-EMPTY")) {
+                responderJson(ex, 200, "{\"results\":[]}");
+            } else {
+                responderJson(ex, 200, """
+                        {"results":[{"id":1356769415,"status":"in_process","status_detail":"pending_waiting_transfer"}]}
+                        """);
+            }
+        });
+
+        ResultadoPasarela rOk = adaptador.consultarEstado("TRANSP-100-OK", OffsetDateTime.now());
+        ResultadoPasarela rRej = adaptador.consultarEstado("TRANSP-100-REJ", OffsetDateTime.now());
+        ResultadoPasarela rEmpty = adaptador.consultarEstado("TRANSP-100-EMPTY", OffsetDateTime.now());
+        ResultadoPasarela rPend = adaptador.consultarEstado("TRANSP-100-PEND", OffsetDateTime.now());
+
+        assertThat(rOk.estado()).isEqualTo(EstadoPago.APROBADO);
+        assertThat(rOk.referencia()).isEqualTo("TRANSP-100-OK");
+        assertThat(rOk.mensaje()).isNull();
+
+        assertThat(rRej.estado()).isEqualTo(EstadoPago.RECHAZADO);
+        assertThat(rRej.mensaje()).contains("cc_rejected_other_reason").hasSizeLessThanOrEqualTo(255);
+
+        assertThat(rEmpty.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(rEmpty.mensaje()).isNull();
+
+        assertThat(rPend.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(rPend.mensaje()).isNull();
     }
 
     @Test

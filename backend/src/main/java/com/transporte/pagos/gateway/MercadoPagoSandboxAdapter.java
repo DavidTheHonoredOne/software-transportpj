@@ -30,10 +30,10 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 /**
- * Adaptador de Mercado Pago Colombia (Sandbox / Orders API v1).
+ * Adaptador de Mercado Pago Colombia (Sandbox).
  * Solo se activa con {@code app.pasarela.proveedor=mercadopago}.
- * Soporta cobro con tarjeta (tokenización + {@code /v1/orders}), PSE con redirección,
- * consulta de estado ({@code GET /v1/orders/{id}}) y reembolso ({@code POST /v1/orders/{id}/refund}).
+ * Tarjeta y reembolsos usan Orders API v1 ({@code /v1/orders}, {@code /v1/orders/{id}/refund});
+ * PSE usa Checkout Pro ({@code /checkout/preferences}) con verificación vía {@code /v1/payments/search}.
  */
 @Component
 @Primary
@@ -44,7 +44,6 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
 
     private static final String BASE_URL_DEFECTO = "https://api.mercadopago.com";
     private static final String BANCO_PSE_DEFECTO = "1007";
-    private static final String IP_PAGADOR_DEFECTO = "190.14.234.10";
     private static final Duration TIMEOUT_CONEXION = Duration.ofSeconds(10);
     private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(15);
     private static final int MAX_MENSAJE = 255;
@@ -224,82 +223,56 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
         }
 
         try {
-            String monto = formatearMontoCop(s.valor());
+            long monto = s.valor().setScale(0, RoundingMode.HALF_UP).longValue();
             String externalRef = "TRANSP-" + s.idCompra() + "-" + System.currentTimeMillis();
             String idempotencyKey = "kamino-pse-" + s.idCompra() + "-" + UUID.randomUUID();
-            boolean esJuridica = "juridica".equalsIgnoreCase(s.tipoPersonaPse());
-            String documento = resolverDocumento(s.documentoComprador());
-            NombreCompleto nombre = separarNombre(s.nombreComprador());
 
             ObjectNode body = mapper.createObjectNode();
-            body.put("type", "online");
-            body.put("processing_mode", "automatic");
-            body.put("total_amount", monto);
-            body.put("description", "Compra Kamino #" + s.idCompra());
+            ArrayNode items = body.putArray("items");
+            items.addObject()
+                    .put("title", "Compra Kamino #" + s.idCompra())
+                    .put("quantity", 1)
+                    .put("currency_id", "COP")
+                    .put("unit_price", monto);
+
+            body.putObject("payer")
+                    .put("email", resolverCorreoPagador(s.correo()));
+
+            ObjectNode paymentMethods = body.putObject("payment_methods");
+            ArrayNode excluidos = paymentMethods.putArray("excluded_payment_types");
+            excluidos.addObject().put("id", "credit_card");
+            excluidos.addObject().put("id", "debit_card");
+            excluidos.addObject().put("id", "ticket");
+            paymentMethods.put("default_payment_method_id", "pse");
+
             body.put("external_reference", externalRef);
+            body.put("statement_descriptor", "KAMINO");
+            body.putObject("back_urls")
+                    .put("success", urlRespuestaPse)
+                    .put("failure", urlRespuestaPse)
+                    .put("pending", urlRespuestaPse);
 
-            ObjectNode payer = body.putObject("payer");
-            payer.put("email", resolverCorreoPagador(s.correo()));
-            payer.put("entity_type", esJuridica ? "association" : "individual");
-            payer.put("first_name", nombre.nombre());
-            payer.put("last_name", nombre.apellido());
-            payer.putObject("identification")
-                    .put("type", esJuridica ? "NIT" : "CC")
-                    .put("number", documento);
-            payer.putObject("phone")
-                    .put("area_code", "57")
-                    .put("number", "3000000000");
-            payer.putObject("address")
-                    .put("zip_code", "110111")
-                    .put("street_name", "Calle 10")
-                    .put("street_number", "100");
-
-            body.putObject("config")
-                    .putObject("online")
-                    .put("callback_url", urlRespuestaPse);
-
-            body.putObject("additional_info")
-                    .put("payer.ip_address", IP_PAGADOR_DEFECTO);
-
-            ArrayNode payments = body.putObject("transactions").putArray("payments");
-            ObjectNode payment = payments.addObject();
-            payment.put("amount", monto);
-            payment.putObject("payment_method")
-                    .put("id", "pse")
-                    .put("type", "bank_transfer")
-                    .put("financial_institution", codigoBanco(s.bancoPse()));
-
-            RespuestaHttp resp = enviarJson("POST", baseUrl + "/v1/orders", body, true, idempotencyKey);
-            if (resp.statusCode() == 402) {
-                return procesarRechazo402("cobro PSE", resp.body(), s.idCompra());
-            }
+            RespuestaHttp resp = enviarJson(
+                    "POST", baseUrl + "/checkout/preferences", body, true, idempotencyKey);
             if (!esExitoHttp(resp.statusCode())) {
-                registrarErrorMp("cobro PSE", resp.statusCode(), resp.body(), s.idCompra());
+                registrarErrorMp("cobro PSE Checkout Pro", resp.statusCode(), resp.body(), s.idCompra());
                 return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
                         "No pudimos iniciar el pago PSE. Intenta de nuevo.");
             }
 
-            JsonNode ordenJson = mapper.readTree(resp.body());
-            String orderId = normalizarReferencia(ordenJson.path("id").asText(null));
-            JsonNode paymentNode = primerPago(ordenJson);
-            String status = resolverEstadoCrudo(ordenJson, paymentNode);
-            String statusDetail = resolverDetalleCrudo(ordenJson, paymentNode);
-            String redirectUrl = extraerRedirectUrl(ordenJson, paymentNode);
-            EstadoPago estado = mapearEstado(status);
+            JsonNode prefJson = mapper.readTree(resp.body());
+            String sandboxInitPoint = normalizarTexto(prefJson.path("sandbox_init_point").asText(null));
+            String initPoint = normalizarTexto(prefJson.path("init_point").asText(null));
+            String redirectUrl = sandboxInitPoint != null ? sandboxInitPoint : initPoint;
 
-            if (estado == EstadoPago.PENDIENTE && redirectUrl == null) {
-                log.warn("Mercado Pago PSE pendiente sin URL de redirección. idCompra={} ref={} status={}",
-                        s.idCompra(), orderId, status);
-                return new ResultadoPasarela(EstadoPago.RECHAZADO, orderId,
+            if (redirectUrl == null) {
+                log.warn("Mercado Pago Checkout Pro PSE sin URL de redirección. idCompra={} ref={}",
+                        s.idCompra(), externalRef);
+                return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
                         "No fue posible obtener el enlace del banco para PSE. Intenta de nuevo.");
             }
 
-            String mensaje = estado == EstadoPago.RECHAZADO ? mensajeRechazo(status, statusDetail) : null;
-            if (estado == EstadoPago.RECHAZADO) {
-                log.warn("Mercado Pago PSE no aprobado. idCompra={} ref={} status={} statusDetail={}",
-                        s.idCompra(), orderId, status, statusDetail);
-            }
-            return new ResultadoPasarela(estado, orderId, mensaje, redirectUrl);
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, externalRef, null, redirectUrl);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("Cobro PSE en Mercado Pago interrumpido. idCompra={}", s.idCompra());
@@ -320,8 +293,15 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
                     "No se pudo consultar el estado del pago.");
         }
+        String refLimpia = refPasarela.trim();
+        if (refLimpia.startsWith("TRANSP-")) {
+            return consultarEstadoPorExternalReference(refPasarela, refLimpia);
+        }
+        return consultarEstadoOrden(refPasarela, refLimpia);
+    }
+
+    private ResultadoPasarela consultarEstadoOrden(String refPasarela, String refLimpia) {
         try {
-            String refLimpia = refPasarela.trim();
             String url = baseUrl + "/v1/orders/" + URLEncoder.encode(refLimpia, StandardCharsets.UTF_8);
             RespuestaHttp resp = enviarJson("GET", url, null, true, null);
             if (!esExitoHttp(resp.statusCode())) {
@@ -344,6 +324,46 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
                     "No se pudo consultar el estado del pago.");
         } catch (Exception e) {
             log.warn("Error al consultar estado en Mercado Pago. ref={} causa={}",
+                    refPasarela, e.getClass().getSimpleName());
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
+                    "No se pudo consultar el estado del pago.");
+        }
+    }
+
+    private ResultadoPasarela consultarEstadoPorExternalReference(String refPasarela, String refLimpia) {
+        try {
+            String url = baseUrl + "/v1/payments/search?external_reference="
+                    + URLEncoder.encode(refLimpia, StandardCharsets.UTF_8)
+                    + "&sort=date_created&criteria=desc";
+            RespuestaHttp resp = enviarJson("GET", url, null, true, null);
+            if (!esExitoHttp(resp.statusCode())) {
+                registrarErrorMp("búsqueda de pago PSE", resp.statusCode(), resp.body(), refLimpia);
+                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
+                        "No se pudo consultar el estado del pago.");
+            }
+
+            JsonNode json = mapper.readTree(resp.body());
+            JsonNode results = json.path("results");
+            if (!results.isArray() || results.isEmpty()) {
+                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null);
+            }
+
+            JsonNode primero = results.get(0);
+            String status = primero.path("status").asText("").trim().toLowerCase(Locale.ROOT);
+            String statusDetail = primero.path("status_detail").asText("");
+            return switch (status) {
+                case "approved" -> new ResultadoPasarela(EstadoPago.APROBADO, refPasarela, null);
+                case "rejected", "cancelled", "canceled", "refunded", "charged_back" ->
+                        new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarela, mensajeRechazo(status, statusDetail));
+                default -> new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null);
+            };
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Búsqueda de pago PSE en Mercado Pago interrumpida. ref={}", refPasarela);
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
+                    "No se pudo consultar el estado del pago.");
+        } catch (Exception e) {
+            log.warn("Error al buscar pago PSE en Mercado Pago. ref={} causa={}",
                     refPasarela, e.getClass().getSimpleName());
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
                     "No se pudo consultar el estado del pago.");
@@ -565,22 +585,6 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
         return sinTildes.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
     }
 
-    private static String extraerRedirectUrl(JsonNode ordenJson, JsonNode paymentNode) {
-        String[] candidatos = {
-                paymentNode.path("payment_method").path("ticket_url").asText(null),
-                paymentNode.path("payment_method").path("external_resource_url").asText(null),
-                paymentNode.path("transaction_details").path("external_resource_url").asText(null),
-                ordenJson.path("transaction_details").path("external_resource_url").asText(null)
-        };
-        for (String url : candidatos) {
-            String limpia = normalizarTexto(url);
-            if (limpia != null) {
-                return limpia;
-            }
-        }
-        return null;
-    }
-
     private static JsonNode primerPago(JsonNode ordenJson) {
         return ordenJson.path("transactions").path("payments").path(0);
     }
@@ -606,16 +610,6 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
 
     private static String formatearMontoCop(BigDecimal valor) {
         return valor.setScale(0, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static NombreCompleto separarNombre(String nombreCompleto) {
-        if (isBlank(nombreCompleto)) {
-            return new NombreCompleto("Comprador", "Kamino");
-        }
-        String[] partes = nombreCompleto.trim().split("\\s+", 2);
-        String primero = partes[0];
-        String segundo = partes.length > 1 && !partes[1].isBlank() ? partes[1] : "Kamino";
-        return new NombreCompleto(primero, segundo);
     }
 
     private static String resolverTitularSandbox(String digitosTarjeta, String nombreTitular) {
@@ -734,9 +728,6 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
     }
 
     private record Vencimiento(int mes, int anio) {
-    }
-
-    private record NombreCompleto(String nombre, String apellido) {
     }
 
     private record RespuestaHttp(int statusCode, String body) {

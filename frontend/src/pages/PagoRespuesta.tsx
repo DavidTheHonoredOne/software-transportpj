@@ -9,6 +9,8 @@ import { Icono } from '@/components/Icono'
 import { TarjetaEstado } from '@/components/TarjetaEstado'
 import { PagoPendiente } from '@/features/compra/componentes/PagoPendiente'
 
+const MAX_INTENTOS_RETORNO_FALLIDO = 3
+
 interface ContextoPagoPse {
   pagoId: string | null
   viajeId: string | null
@@ -47,6 +49,13 @@ function leerContextoPago(queryPagoId: string | null): ContextoPagoPse {
   return { pagoId, viajeId }
 }
 
+function esRetornoFallidoMercadoPago(statusParam: string, paymentIdParam: string): boolean {
+  if (statusParam === 'rejected' || statusParam === 'failure' || statusParam === 'null') {
+    return true
+  }
+  return statusParam.length === 0 && paymentIdParam === 'null'
+}
+
 /** Vista puente de retorno desde la pasarela bancaria PSE (/pago/respuesta). */
 export function PagoRespuesta() {
   const navigate = useNavigate()
@@ -55,15 +64,36 @@ export function PagoRespuesta() {
     leerContextoPago(searchParams.get('pagoId')),
   )
 
+  const mpStatus = (searchParams.get('status') ?? searchParams.get('collection_status') ?? '')
+    .trim()
+    .toLowerCase()
+  const mpPaymentId = (searchParams.get('payment_id') ?? '').trim()
+  const retornoFallidoMp = esRetornoFallidoMercadoPago(mpStatus, mpPaymentId)
+
+  const [intentos, setIntentos] = useState(0)
+
   const consulta = useQuery({
     queryKey: ['pagos', 'respuesta', contexto.pagoId],
-    queryFn: () => compraApi.obtenerPago(contexto.pagoId!),
+    queryFn: async () => {
+      const resultado = await compraApi.obtenerPago(contexto.pagoId!)
+      setIntentos((n) => n + 1)
+      return resultado
+    },
     enabled: contexto.pagoId !== null,
-    refetchInterval: (q) =>
-      q.state.data?.estado === 'aprobado' || q.state.data?.estado === 'rechazado' ? false : 2000,
+    refetchInterval: (q) => {
+      const estado = q.state.data?.estado
+      if (estado === 'aprobado' || estado === 'rechazado') return false
+      if (retornoFallidoMp && q.state.dataUpdateCount >= MAX_INTENTOS_RETORNO_FALLIDO) return false
+      return 2000
+    },
   })
 
   const pago = consulta.data
+  const rechazadoPorRetornoMp =
+    retornoFallidoMp &&
+    pago?.estado === 'pendiente' &&
+    intentos >= MAX_INTENTOS_RETORNO_FALLIDO
+  const mostrarRechazado = pago?.estado === 'rechazado' || rechazadoPorRetornoMp
 
   useEffect(() => {
     if (!pago) return
@@ -71,10 +101,10 @@ export function PagoRespuesta() {
       sessionStorage.removeItem(CLAVE_PAGO_PSE_PENDIENTE)
       const destino = pago.compraId ? `/compra/confirmacion/${pago.compraId}` : '/mis-tiquetes'
       navigate(destino, { replace: true })
-    } else if (pago.estado === 'rechazado') {
+    } else if (mostrarRechazado) {
       sessionStorage.removeItem(CLAVE_PAGO_PSE_PENDIENTE)
     }
-  }, [pago, navigate])
+  }, [pago, mostrarRechazado, navigate])
 
   if (!contexto.pagoId) {
     return (
@@ -124,7 +154,8 @@ export function PagoRespuesta() {
     )
   }
 
-  if (pago?.estado === 'rechazado') {
+  if (mostrarRechazado) {
+    const referenciaMp = mpPaymentId && mpPaymentId !== 'null' ? mpPaymentId : null
     return (
       <Contenedor className="py-16">
         <div className="mx-auto max-w-lg rounded-tarjeta border border-borde bg-white p-8">
@@ -155,7 +186,10 @@ export function PagoRespuesta() {
               </>
             }
           >
-            {pago.mensaje ?? 'El pago fue rechazado o cancelado en tu banco.'}
+            <p>{pago?.mensaje ?? 'El pago fue rechazado o cancelado en Mercado Pago.'}</p>
+            {referenciaMp && (
+              <p className="mt-2 text-xs text-gris">Referencia de pasarela: {referenciaMp}</p>
+            )}
           </TarjetaEstado>
         </div>
       </Contenedor>
