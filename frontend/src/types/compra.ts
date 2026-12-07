@@ -48,6 +48,7 @@ export interface Pago {
   estado: EstadoPago
   compraId?: string
   mensaje?: string
+  redirectUrl?: string
 }
 
 export interface Tiquete {

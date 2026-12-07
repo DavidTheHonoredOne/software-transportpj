@@ -18,6 +18,7 @@ import { Pago } from '@/features/compra/paginas/Pago'
 import { PagoAprobado } from '@/features/compra/paginas/PagoAprobado'
 import { MisTiquetes } from '@/features/tiquetes/paginas/MisTiquetes'
 import { DetalleCompra } from '@/features/tiquetes/paginas/DetalleCompra'
+import { PagoRespuesta } from '@/pages/PagoRespuesta'
 
 export const router = createBrowserRouter([
   {
@@ -43,6 +44,7 @@ export const router = createBrowserRouter([
               { path: '/compra/:viajeId', element: <SillasPasajeros /> },
               { path: '/compra/:viajeId/pago', element: <Pago /> },
               { path: '/compra/confirmacion/:compraId', element: <PagoAprobado /> },
+              { path: '/pago/respuesta', element: <PagoRespuesta /> },
               { path: '/mis-tiquetes', element: <MisTiquetes /> },
               { path: '/mis-tiquetes/:compraId', element: <DetalleCompra /> },
             ],

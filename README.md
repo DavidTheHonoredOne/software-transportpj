@@ -111,59 +111,45 @@ Si falta un endpoint o cambia un campo, se actualiza primero `docs/api.md` y se 
 
 ## Pasarela de pagos (backend)
 
-El backend usa por defecto una **pasarela simulada**. Para probar con **PayU Latam en sandbox**
-(tarjeta y PSE) hay que activarla con variables de entorno. El backend corre en
+El backend usa por defecto una **pasarela simulada**. Para probar con **Mercado Pago Colombia en Sandbox**
+(tarjeta, PSE, consulta de estado y reembolsos) hay que activarla con variables de entorno. El backend corre en
 **http://localhost:8000** con las rutas bajo `/api`.
 
 | Variable | Qué hace |
 | --- | --- |
-| `PASARELA_PROVEEDOR` | `simulada` (por defecto): pasarela simulada. `payu`: PayU sandbox. |
-| `PAYU_API_KEY` | API Key del comercio de pruebas de PayU. Sin valor por defecto. |
-| `PAYU_API_LOGIN` | API Login del comercio de pruebas. Sin valor por defecto. |
-| `PAYU_MERCHANT_ID` | ID del comercio. Por defecto `508029`. |
-| `PAYU_ACCOUNT_ID` | ID de la cuenta de Colombia. Por defecto `512321`. |
+| `PASARELA_PROVEEDOR` | `simulada` (por defecto): pasarela simulada. `mercadopago`: Mercado Pago Colombia Sandbox. |
+| `MERCADOPAGO_PUBLIC_KEY` | Public Key de credenciales de prueba de Mercado Pago. Sin valor por defecto. |
+| `MERCADOPAGO_ACCESS_TOKEN` | Access Token de credenciales de prueba de Mercado Pago. Sin valor por defecto. |
+| `MERCADOPAGO_PSE_BANCO_DEFECTO` | Código de institución financiera PSE si el frontend no envía un banco reconocido ni un código numérico. Por defecto `1007` (Bancolombia). |
+| `MERCADOPAGO_SANDBOX_PAYER_EMAIL` | Opcional: correo de prueba para `payer.email` en Sandbox y evitar el rechazo `cannot pay to yourself` cuando la app se creó con tu mismo correo. |
+| `APP_FRONTEND_URL` | URL pública del frontend; se usa para `callback_url` de PSE (`${APP_FRONTEND_URL}/pago/respuesta`). Por defecto `http://localhost:5173`. |
 
-Las credenciales **no se suben al repositorio**. Se pueden definir en un archivo `backend/.env`
-(el `application.yml` lo carga si existe), o como variables de entorno.
+Las credenciales **no se suben al repositorio**. Se pueden definir en un archivo local `backend/.env`
+(ignorado por `.gitignore`; `application.yml` lo carga si existe) o como variables de entorno.
 
 Ejemplo de `backend/.env`:
 
 ```properties
-PASARELA_PROVEEDOR=payu
-PAYU_API_KEY=...
-PAYU_API_LOGIN=...
+PASARELA_PROVEEDOR=mercadopago
+MERCADOPAGO_PUBLIC_KEY=...
+MERCADOPAGO_ACCESS_TOKEN=...
+MERCADOPAGO_PSE_BANCO_DEFECTO=1007
+MERCADOPAGO_SANDBOX_PAYER_EMAIL=comprador_test_kamino@testuser.com
 ```
 
 Ejemplo en PowerShell, antes de arrancar el backend:
 
 ```powershell
-$env:PASARELA_PROVEEDOR = "payu"
-$env:PAYU_API_KEY = "..."
-$env:PAYU_API_LOGIN = "..."
+$env:PASARELA_PROVEEDOR = "mercadopago"
+$env:MERCADOPAGO_PUBLIC_KEY = "..."
+$env:MERCADOPAGO_ACCESS_TOKEN = "..."
 ```
 
-Las credenciales públicas del sandbox están en la documentación de PayU Latam.
-
-### Ajustes de PSE (opcionales)
-
-Tienen valor por defecto en el código y no están en `application.yml`:
-
-| Propiedad | Qué hace |
-| --- | --- |
-| `app.payu.pse-url-respuesta` | URL del frontend a la que PayU devuelve al usuario tras pagar en el banco. Por defecto `http://localhost:5173/pago/respuesta`. |
-| `app.payu.pse-banco-defecto` | Código de banco PSE que se usa si el frontend no manda uno numérico. Por defecto `1022`. |
-
-### Cómo probar con PayU sandbox
+### Cómo probar con Mercado Pago Sandbox
 
 | Caso | Cómo provocarlo |
 | --- | --- |
-| Tarjeta aprobada | Cualquier número de tarjeta válido que no termine en `0000`. |
-| Tarjeta rechazada | Número terminado en `0000` (ej. `4111 1111 1111 0000`). |
-| PSE | El backend devuelve `redirectUrl` (página del banco) con estado `pendiente`. Al volver, el frontend consulta `GET /pagos/:id` hasta que el estado cambie. |
-
-### Estado actual
-
-- Tarjeta y consulta de estado: implementados.
-- PSE: implementado, **sin probar aún contra PayU real**.
-- Reembolso con PayU: implementado, **sin probar aún contra PayU real** (en especial el reembolso parcial del 90 % y 50 %).
-- Pruebas unitarias y redirección a `redirectUrl` en el frontend: pendientes.
+| Tarjeta aprobada | Cualquier tarjeta de prueba válida de Mercado Pago que no termine en `0000` (el adaptador envía titular `APRO` por defecto). |
+| Tarjeta rechazada | Tarjeta terminada en `0000` (envía `OTHE`) o escribir explícitamente `OTHE`, `FUND` o `CONT` como titular. |
+| PSE | El backend devuelve estado `pendiente` con `redirectUrl`; el frontend redirige al banco y al volver a `/pago/respuesta` consulta `GET /pagos/:id` hasta obtener confirmación. |
+| Reembolso | Al cancelar una compra con reembolso > 0 %, se envía `POST /v1/orders/{id}/refund`; si la pasarela no lo aprueba, se responde `409 REEMBOLSO_NO_DISPONIBLE` y no se liberan las sillas. |

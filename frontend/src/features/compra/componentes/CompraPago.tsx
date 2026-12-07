@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { compraApi } from '@/api/compra'
+import { CLAVE_PAGO_PSE_PENDIENTE, compraApi } from '@/api/compra'
 import { leerErrorApi } from '@/api/client'
 import { Aviso } from '@/components/Aviso'
 import { Contenedor } from '@/components/Contenedor'
@@ -39,7 +39,17 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
     mutationFn: (solicitud: PagoSolicitud) => compraApi.pagar(solicitud),
     onSuccess: (pago) => {
       if (pago.estado === 'aprobado' && pago.compraId) irAConfirmacion(pago.compraId)
-      if (pago.estado === 'pendiente') setPagoPendienteId(pago.id)
+      if (pago.estado === 'pendiente') {
+        if (pago.redirectUrl) {
+          sessionStorage.setItem(
+            CLAVE_PAGO_PSE_PENDIENTE,
+            JSON.stringify({ pagoId: pago.id, viajeId: viaje.id }),
+          )
+          window.location.assign(pago.redirectUrl)
+          return
+        }
+        setPagoPendienteId(pago.id)
+      }
     },
     onSettled: () => {
       enviandoRef.current = false

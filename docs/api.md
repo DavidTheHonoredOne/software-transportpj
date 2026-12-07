@@ -33,6 +33,8 @@ Toda respuesta 4xx o 5xx trae este cuerpo:
 | 409 | `SILLA_OCUPADA` | Alguna silla ya no está libre. `detalles: { sillas: number[] }`. |
 | 409 | `CRUCE_BUS` / `CRUCE_CONDUCTOR` | Cruce de horario al programar. Ver `POST /admin/viajes`. |
 | 409 | `NO_CANCELABLE` | La compra ya salió o ya estaba cancelada. |
+| 409 | `PAGO_PENDIENTE` | Ya existe un pago en proceso para esta reserva. |
+| 409 | `REEMBOLSO_NO_DISPONIBLE` | La pasarela no aprobó el reembolso; la compra sigue activa y sus sillas no se liberan. |
 | 409 | `RUTA_DUPLICADA` / `BUS_DUPLICADO` | Ya existe una ruta con ese origen y destino, o un bus con ese número. |
 | 410 | `RESERVA_EXPIRADA` | La reserva venció y las sillas se liberaron. |
 | 410 | `ENLACE_VENCIDO` | El enlace para recuperar la contraseña venció o ya se usó. |
@@ -158,11 +160,11 @@ pasarela y aquí solo viaja su token. El mock recibe los datos para poder simula
     tarjeta?: { numero: string, nombre: string, vence: 'MM/AA', cvv: string, cuotas: number },
     pse?: { banco: string, tipoPersona: 'natural' | 'juridica' } }
   ```
-- **Devuelve 201:** `Pago` = `{ id: string, estado: 'aprobado' | 'rechazado' | 'pendiente', compraId?: string, mensaje?: string }`
+- **Devuelve 201:** `Pago` = `{ id: string, estado: 'aprobado' | 'rechazado' | 'pendiente', compraId?: string, mensaje?: string, redirectUrl?: string }`
   - `aprobado`: trae `compraId`. La reserva pasa a `pagada`.
   - `rechazado`: la reserva sigue activa y se puede reintentar mientras quede tiempo.
-  - `pendiente` (PSE): consultar `GET /pagos/:id` hasta que el estado cambie.
-- **Errores:** 400, 410 `RESERVA_EXPIRADA`
+  - `pendiente` (PSE): si incluye `redirectUrl`, el frontend redirige al banco y al regresar a `/pago/respuesta` consulta `GET /pagos/:id` hasta que el estado cambie; sin `redirectUrl` (pasarela simulada), consulta `GET /pagos/:id` directamente en la pantalla de pago.
+- **Errores:** 400, 409 `PAGO_PENDIENTE`, 410 `RESERVA_EXPIRADA`
 
 ### `GET /pagos/:id`
 - **Devuelve 200:** `Pago`
@@ -197,12 +199,12 @@ Cotiza el reembolso **antes** de confirmar la cancelación.
   { pagado: number, porcentaje: 90 | 50 | 0, valor: number, minutosParaSalida: number }
   ```
   Reglas: más de 24 h → 90 %. Entre 24 h y 2 h → 50 %. Menos de 2 h → 0 %.
-- **Errores:** 409 `NO_CANCELABLE`
+- **Errores:** 409 `NO_CANCELABLE`, 409 `REEMBOLSO_NO_DISPONIBLE`
 
 ### `POST /compras/:id/cancelar`
 - **Devuelve 200:** `Compra` con `estado: 'cancelada'` y `reembolso`. Las sillas quedan libres.
   El porcentaje se calcula otra vez en el servidor en el momento de cancelar.
-- **Errores:** 409 `NO_CANCELABLE`
+- **Errores:** 409 `NO_CANCELABLE`, 409 `REEMBOLSO_NO_DISPONIBLE`
 
 ---
 

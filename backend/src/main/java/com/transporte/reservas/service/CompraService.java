@@ -193,6 +193,12 @@ public class CompraService {
         if (calculo.valorTotal() > 0) {
             ResultadoPasarela resultado = adaptadorPasarela.reembolsar(
                     refOriginal, FechaColombia.dePesos(calculo.valorTotal()));
+            if (resultado == null || resultado.estado() != EstadoPago.APROBADO) {
+                throw ApiException.conflict(
+                        "REEMBOLSO_NO_DISPONIBLE",
+                        "No fue posible procesar el reembolso en la pasarela."
+                );
+            }
 
             Pago reembolso = new Pago();
             reembolso.setCompra(compra);
