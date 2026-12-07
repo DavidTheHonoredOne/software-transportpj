@@ -91,6 +91,12 @@ public class PagoService {
         if (compra.getEstado() != EstadoCompra.PENDIENTE) {
             throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
         }
+                // Evita un doble cobro (por ejemplo, dos PSE a la vez) bajo el bloqueo FOR UPDATE de la compra.
+        if (pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).isPresent()) {
+            throw ApiException.conflict("PAGO_PENDIENTE",
+                    "Ya tienes un pago en proceso para esta reserva. Espera la respuesta de tu banco.");
+        }
 
         MetodoPago metodo = parsearMetodo(req.metodo());
         List<Tiquete> tiquetes = tiqueteRepository.findByCompraIdCompraAndEstadoInOrderBySillaNumSillaAsc(

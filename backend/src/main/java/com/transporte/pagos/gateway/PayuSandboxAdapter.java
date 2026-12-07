@@ -3,6 +3,7 @@ package com.transporte.pagos.gateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.transporte.common.ApiException;
 import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.MetodoPago;
 import java.math.BigDecimal;
@@ -13,7 +14,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -28,11 +32,17 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "app.pasarela.proveedor", havingValue = "payu")
 public class PayuSandboxAdapter implements AdaptadorPasarela {
 
+    private static final Logger log = LoggerFactory.getLogger(PayuSandboxAdapter.class);
+
     private static final String PAGOS_URL = "https://sandbox.api.payulatam.com/payments-api/4.0/service.cgi";
     private static final String REPORTES_URL = "https://sandbox.api.payulatam.com/reports-api/4.0/service.cgi";
+    private static final Duration TIMEOUT_CONEXION = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(15);
 
-    private final ObjectMapper mapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final ObjectMapper mapper;
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(TIMEOUT_CONEXION)
+            .build();
     private final String apiKey;
     private final String apiLogin;
     private final String merchantId;
@@ -41,6 +51,7 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
     private final String bancoPseDefecto;
 
     public PayuSandboxAdapter(
+            ObjectMapper mapper,
             @Value("${app.payu.api-key}") String apiKey,
             @Value("${app.payu.api-login}") String apiLogin,
             @Value("${app.payu.merchant-id}") String merchantId,
@@ -48,6 +59,7 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
             @Value("${app.payu.pse-url-respuesta:http://localhost:5173/pago/respuesta}") String urlRespuestaPse,
             @Value("${app.payu.pse-banco-defecto:1022}") String bancoPseDefecto
     ) {
+        this.mapper = mapper;
         this.apiKey = apiKey;
         this.apiLogin = apiLogin;
         this.merchantId = merchantId;
@@ -104,9 +116,16 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
 
             JsonNode resp = post(PAGOS_URL, raiz);
             String estado = resp.path("transactionResponse").path("state").asText("");
+            if (mensajeSiFalla(estado) != null) {
+                log.warn("PayU tarjeta no aprobada. ref={} estado={} error={} responseCode={}", ref, estado,
+                        resp.path("error").asText(""),
+                        resp.path("transactionResponse").path("responseCode").asText(""));
+            }
             return new ResultadoPasarela(mapearEstado(estado), ref, mensajeSiFalla(estado));
         } catch (Exception e) {
-            return new ResultadoPasarela(EstadoPago.RECHAZADO, null, "Error con PayU: " + e.getMessage());
+            log.error("Error al cobrar con tarjeta en PayU", e);
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
+                    "No pudimos procesar el pago con la pasarela. Intenta de nuevo.");
         }
     }
 
@@ -166,13 +185,14 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
 
             String mensaje = mensajeSiFalla(estado);
             if (mensaje != null) {
-                String detalle = resp.path("error").asText("");
-                if (detalle.isBlank()) detalle = tr.path("responseCode").asText("");
-                if (!detalle.isBlank()) mensaje = mensaje + " " + detalle;
+                log.warn("PayU PSE no aprobado. ref={} estado={} error={} responseCode={}", ref, estado,
+                        resp.path("error").asText(""), tr.path("responseCode").asText(""));
             }
             return new ResultadoPasarela(mapearEstado(estado), ref, mensaje, bankUrl);
         } catch (Exception e) {
-            return new ResultadoPasarela(EstadoPago.RECHAZADO, null, "Error con PayU PSE: " + e.getMessage());
+            log.error("Error al cobrar con PSE en PayU", e);
+            return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
+                    "No pudimos iniciar el pago PSE. Intenta de nuevo.");
         }
     }
 
@@ -184,30 +204,35 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
                     .path("transactions").path(0).path("transactionResponse").path("state").asText("PENDING");
             return new ResultadoPasarela(mapearEstado(estado), refPasarela, mensajeSiFalla(estado));
         } catch (Exception e) {
-            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, "No se pudo consultar: " + e.getMessage());
+            log.error("Error al consultar el estado en PayU. ref={}", refPasarela, e);
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
+                    "No se pudo consultar el estado del pago.");
         }
     }
 
+    /**
+     * Solo devuelve un resultado cuando PayU APRUEBA el reembolso. En cualquier otro caso lanza
+     * REEMBOLSO_NO_DISPONIBLE para que la cancelación no se confirme sin que PayU haya devuelto el dinero.
+     */
     @Override
     public ResultadoPasarela reembolsar(String refPasarelaOriginal, BigDecimal valor) {
+        if (refPasarelaOriginal == null || refPasarelaOriginal.isBlank()) {
+            log.warn("Reembolso sin referencia del pago original.");
+            throw reembolsoNoDisponible();
+        }
+        if (valor == null || valor.signum() <= 0) {
+            log.warn("Reembolso con valor no válido. ref={}", refPasarelaOriginal);
+            throw reembolsoNoDisponible();
+        }
         try {
-            if (refPasarelaOriginal == null || refPasarelaOriginal.isBlank()) {
-                return new ResultadoPasarela(EstadoPago.RECHAZADO, null,
-                        "No hay referencia del pago original para reembolsar.");
-            }
-            if (valor == null || valor.signum() <= 0) {
-                return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
-                        "El valor a reembolsar debe ser mayor que cero.");
-            }
-
             // 1) Buscar la orden y la transacción originales a partir del referenceCode.
             JsonNode detalle = post(REPORTES_URL, detallePorReferencia(refPasarelaOriginal));
             JsonNode orden = detalle.path("result").path("payload").path(0);
             String orderId = orden.path("id").asText("");
             String txId = orden.path("transactions").path(0).path("id").asText("");
             if (orderId.isBlank() || txId.isBlank()) {
-                return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
-                        "No se encontró la transacción original en PayU.");
+                log.warn("No se encontró la transacción original en PayU. ref={}", refPasarelaOriginal);
+                throw reembolsoNoDisponible();
             }
 
             // 2) Enviar el reembolso.
@@ -231,17 +256,24 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
             JsonNode tr = resp.path("transactionResponse");
             String estado = tr.path("state").asText("");
 
-            String mensaje = mensajeSiFalla(estado);
-            if (mensaje != null) {
-                String detalleError = resp.path("error").asText("");
-                if (detalleError.isBlank()) detalleError = tr.path("responseCode").asText("");
-                if (!detalleError.isBlank()) mensaje = mensaje + " " + detalleError;
+            if (mapearEstado(estado) != EstadoPago.APROBADO) {
+                log.warn("PayU no aprobó el reembolso. ref={} estado={} error={} responseCode={}",
+                        refPasarelaOriginal, estado, resp.path("error").asText(""),
+                        tr.path("responseCode").asText(""));
+                throw reembolsoNoDisponible();
             }
-            return new ResultadoPasarela(mapearEstado(estado), refPasarelaOriginal, mensaje);
+            return new ResultadoPasarela(EstadoPago.APROBADO, refPasarelaOriginal, null);
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
-            return new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarelaOriginal,
-                    "Error con PayU en el reembolso: " + e.getMessage());
+            log.error("Error al reembolsar en PayU. ref={}", refPasarelaOriginal, e);
+            throw reembolsoNoDisponible();
         }
+    }
+
+    private static ApiException reembolsoNoDisponible() {
+        return ApiException.conflict("REEMBOLSO_NO_DISPONIBLE",
+                "No pudimos procesar el reembolso con la pasarela. Intenta de nuevo más tarde.");
     }
 
     private ObjectNode detallePorReferencia(String referencia) {
@@ -256,11 +288,15 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
 
     private JsonNode post(String url, ObjectNode cuerpo) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                .timeout(TIMEOUT_PETICION)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(cuerpo)))
                 .build();
         HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() < 200 || r.statusCode() >= 300) {
+            throw new IllegalStateException("PayU respondió con HTTP " + r.statusCode());
+        }
         return mapper.readTree(r.body());
     }
 
@@ -290,14 +326,15 @@ public class PayuSandboxAdapter implements AdaptadorPasarela {
     private static EstadoPago mapearEstado(String estadoPayu) {
         return switch (estadoPayu) {
             case "APPROVED" -> EstadoPago.APROBADO;
-            case "PENDING" -> EstadoPago.PENDIENTE;
+            case "PENDING", "SUBMITTED" -> EstadoPago.PENDIENTE;
             default -> EstadoPago.RECHAZADO;
         };
     }
 
     private static String mensajeSiFalla(String estadoPayu) {
         return switch (estadoPayu) {
-            case "APPROVED", "PENDING" -> null;
+            case "APPROVED", "PENDING", "SUBMITTED" -> null;
+            case "" -> "PayU no devolvió un estado válido.";
             default -> "Pago no aprobado por PayU (" + estadoPayu + ").";
         };
     }
