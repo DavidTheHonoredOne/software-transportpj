@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { limpiarContextoPagoPendiente } from '@/lib/pagoPendienteStorage'
 import { useCompraStore } from './compraStore'
 import type { SesionRespuesta, Usuario } from '@/types'
 
@@ -13,6 +14,8 @@ export function esRutaProtegida(pathname: string): boolean {
   return (
     pathname === '/compra' ||
     pathname.startsWith('/compra/') ||
+    pathname === '/pago/respuesta' ||
+    pathname.startsWith('/pago/respuesta/') ||
     pathname === '/mis-tiquetes' ||
     pathname.startsWith('/mis-tiquetes/') ||
     pathname === '/admin' ||
@@ -91,6 +94,11 @@ export const useSesionStore = create<SesionEstado>((set, get) => ({
   salioVoluntariamente: false,
 
   iniciar: ({ token, usuario }, recordar) => {
+    const usuarioPrevio = get().usuario
+    limpiarContextoPagoPendiente()
+    if (usuarioPrevio && usuarioPrevio.id !== usuario.id) {
+      useCompraStore.getState().limpiar()
+    }
     borrarSesionGuardada()
     const almacen = recordar ? localStorage : sessionStorage
     almacen.setItem(CLAVE, JSON.stringify({ token, usuario }))
@@ -115,6 +123,7 @@ export const useSesionStore = create<SesionEstado>((set, get) => ({
 
   cerrar: ({ voluntario = false } = {}) => {
     borrarSesionGuardada()
+    limpiarContextoPagoPendiente()
     useCompraStore.getState().limpiar()
     const enRutaProtegida =
       typeof window !== 'undefined' && esRutaProtegida(window.location.pathname)

@@ -108,3 +108,48 @@ Para producción se compila con `npm run build` y se publica `frontend/dist/` de
 dominio que la API (o se pone en `VITE_API_URL` la URL completa del backend y se habilita CORS).
 
 Si falta un endpoint o cambia un campo, se actualiza primero `docs/api.md` y se avisa al otro equipo.
+
+## Pasarela de pagos (backend)
+
+El backend usa por defecto una **pasarela simulada**. Para probar con **Mercado Pago Colombia en Sandbox**
+(tarjeta, PSE, consulta de estado y reembolsos) hay que activarla con variables de entorno. El backend corre en
+**http://localhost:8000** con las rutas bajo `/api`.
+
+| Variable | Qué hace |
+| --- | --- |
+| `PASARELA_PROVEEDOR` | `simulada` (por defecto): pasarela simulada. `mercadopago`: Mercado Pago Colombia Sandbox. |
+| `MERCADOPAGO_PUBLIC_KEY` | Public Key de credenciales de prueba de Mercado Pago. Sin valor por defecto. |
+| `MERCADOPAGO_ACCESS_TOKEN` | Access Token de credenciales de prueba de Mercado Pago. Sin valor por defecto. |
+| `MERCADOPAGO_PSE_BANCO_DEFECTO` | Código de institución financiera PSE si el frontend no envía un banco reconocido ni un código numérico. Por defecto `1007` (Bancolombia). |
+| `MERCADOPAGO_SANDBOX_PAYER_EMAIL` | Opcional: correo de prueba para `payer.email` en Sandbox y evitar el rechazo `cannot pay to yourself` cuando la app se creó con tu mismo correo. |
+| `APP_FRONTEND_URL` | URL pública del frontend; se usa para `callback_url` de PSE (`${APP_FRONTEND_URL}/pago/respuesta`). Por defecto `http://localhost:5173`. |
+
+Las credenciales **no se suben al repositorio**. Se pueden definir en un archivo local `backend/.env`
+(ignorado por `.gitignore`; `application.yml` lo carga si existe) o como variables de entorno.
+
+Ejemplo de `backend/.env`:
+
+```properties
+PASARELA_PROVEEDOR=mercadopago
+MERCADOPAGO_PUBLIC_KEY=...
+MERCADOPAGO_ACCESS_TOKEN=...
+MERCADOPAGO_PSE_BANCO_DEFECTO=1007
+MERCADOPAGO_SANDBOX_PAYER_EMAIL=comprador_test_kamino@testuser.com
+```
+
+Ejemplo en PowerShell, antes de arrancar el backend:
+
+```powershell
+$env:PASARELA_PROVEEDOR = "mercadopago"
+$env:MERCADOPAGO_PUBLIC_KEY = "..."
+$env:MERCADOPAGO_ACCESS_TOKEN = "..."
+```
+
+### Cómo probar con Mercado Pago Sandbox
+
+| Caso | Cómo provocarlo |
+| --- | --- |
+| Tarjeta aprobada | Cualquier tarjeta de prueba válida de Mercado Pago que no termine en `0000` (el adaptador envía titular `APRO` por defecto). |
+| Tarjeta rechazada | Tarjeta terminada en `0000` (envía `OTHE`) o escribir explícitamente `OTHE`, `FUND` o `CONT` como titular. |
+| PSE | El backend devuelve estado `pendiente` con `redirectUrl`; el frontend redirige al banco y al volver a `/pago/respuesta` consulta `GET /pagos/:id` hasta obtener confirmación. |
+| Reembolso | Al cancelar una compra con reembolso > 0 %, se envía `POST /v1/orders/{id}/refund`; si la pasarela no lo aprueba, se responde `409 REEMBOLSO_NO_DISPONIBLE` y no se liberan las sillas. |

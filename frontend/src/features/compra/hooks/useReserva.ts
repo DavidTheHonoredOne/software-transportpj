@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { compraApi } from '@/api/compra'
+import { compraApi, limpiarContextoPagoPendiente, tienePagoPendienteParaReserva } from '@/api/compra'
 import { leerErrorApi } from '@/api/client'
 import { useCompraStore } from '@/store/compraStore'
+import { useSesionStore } from '@/store/sesionStore'
 import { claveMapa } from './useViaje'
 import { useSegundosRestantes } from './useSegundosRestantes'
 
@@ -20,6 +21,7 @@ export interface AvisoSillas {
  */
 export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]) => void) {
   const queryClient = useQueryClient()
+  const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
   const reservaGuardada = useCompraStore((s) => s.reserva)
   const guardarReserva = useCompraStore((s) => s.guardarReserva)
   const limpiar = useCompraStore((s) => s.limpiar)
@@ -28,9 +30,13 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
 
   const reserva = reservaGuardada?.viajeId === viajeId ? reservaGuardada : null
 
-  // Si quedó una reserva de otro viaje (compra abandonada), se libera.
+  // Si quedó una reserva de otro viaje (compra abandonada), se libera salvo que tenga un pago pendiente abierto.
   useEffect(() => {
-    if (reservaGuardada && reservaGuardada.viajeId !== viajeId) {
+    if (
+      reservaGuardada &&
+      reservaGuardada.viajeId !== viajeId &&
+      !tienePagoPendienteParaReserva(reservaGuardada.id, reservaGuardada.viajeId, usuarioId)
+    ) {
       compraApi
         .liberar(reservaGuardada.id)
         .catch(() => undefined)
@@ -39,7 +45,7 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
         })
       limpiar()
     }
-  }, [reservaGuardada, viajeId, limpiar, queryClient])
+  }, [reservaGuardada, viajeId, usuarioId, limpiar, queryClient])
 
   // Al recargar la página se confirma con el servidor que la reserva sigue activa.
   const verificacion = useQuery({
@@ -87,6 +93,12 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   const sillas = reserva?.sillas ?? []
   const segundos = useSegundosRestantes(reserva?.expiraEn)
   const errorVerificacion = verificacion.error ? leerErrorApi(verificacion.error) : null
+  useEffect(() => {
+    if (errorVerificacion?.estado === 403) {
+      limpiarContextoPagoPendiente()
+      limpiar()
+    }
+  }, [errorVerificacion?.estado, limpiar])
   const expiradaAlVerificar =
     errorVerificacion?.codigo === 'RESERVA_EXPIRADA' ||
     errorVerificacion?.estado === 410 ||
@@ -106,6 +118,7 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
 
   /** Tras vencer: olvidar la reserva y volver a elegir sobre el mapa actualizado. */
   const empezarDeNuevo = () => {
+    limpiarContextoPagoPendiente()
     limpiar()
     setVencidaEnServidor(false)
     setAviso(null)

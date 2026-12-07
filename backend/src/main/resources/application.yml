@@ -56,8 +56,16 @@ app:
   reserva:
     minutos: ${RESERVA_MINUTOS:10}
   pasarela:
+    proveedor: ${PASARELA_PROVEEDOR:simulada}
     endpoint-url: ${PASARELA_ENDPOINT_URL:https://sandbox.pasarela.kamino.local/v1}
     api-key: ${PASARELA_API_KEY:sk_test_kamino_local_2026}
+  mercadopago:
+    base-url: ${MERCADOPAGO_BASE_URL:https://api.mercadopago.com}
+    public-key: ${MERCADOPAGO_PUBLIC_KEY:}
+    access-token: ${MERCADOPAGO_ACCESS_TOKEN:}
+    pse-url-respuesta: ${APP_FRONTEND_URL:http://localhost:5173}/pago/respuesta
+    pse-banco-defecto: ${MERCADOPAGO_PSE_BANCO_DEFECTO:1007}
+    sandbox-payer-email: ${MERCADOPAGO_SANDBOX_PAYER_EMAIL:}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   cors:

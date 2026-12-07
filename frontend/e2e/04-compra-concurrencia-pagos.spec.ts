@@ -225,7 +225,10 @@ test.describe('Fase 2.3 y 2.4: Reserva de sillas, concurrencia real y pasarela d
     await page.getByRole('button', { name: 'Ir a pagar' }).click()
 
     await page.getByRole('radio', { name: /PSE/i }).click()
-    await page.locator('#pse-banco').selectOption('Bancolombia')
+    const selectorBanco = page.locator('#pse-banco')
+    if (await selectorBanco.isVisible()) {
+      await selectorBanco.selectOption('Bancolombia')
+    }
     await page.getByRole('button', { name: /^Pagar / }).click()
 
     // Primero pasa por estado pendiente ("Esperando a tu banco")

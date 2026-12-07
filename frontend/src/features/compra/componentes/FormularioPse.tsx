@@ -1,6 +1,7 @@
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Campo } from '@/components/Campo'
+import { Icono } from '@/components/Icono'
 import { Selector } from '@/components/Selector'
 import { config } from '@/config'
 import { esquemaPse, type DatosPseForm } from '../esquemas'
@@ -17,10 +18,10 @@ const bancos = [
   'Banco Caja Social',
   'Nequi',
   // Solo con mocks: simula un débito rechazado tras la espera de la pasarela.
-  ...(config.usarMocks ? ['Banco de pruebas (rechaza)'] : []),
+  'Banco de pruebas (rechaza)',
 ]
 
-export function FormularioPse({ onPagar }: { onPagar: (datos: DatosPseForm) => void }) {
+function FormularioPseSimulado({ onPagar }: { onPagar: (datos?: DatosPseForm) => void }) {
   const {
     register,
     handleSubmit,
@@ -56,6 +57,37 @@ export function FormularioPse({ onPagar }: { onPagar: (datos: DatosPseForm) => v
         </div>
       </fieldset>
       <p className="text-sm text-gris">Al pagar te llevamos a la página de tu banco para autorizar el débito.</p>
+    </form>
+  )
+}
+
+export function FormularioPse({ onPagar }: { onPagar: (datos?: DatosPseForm) => void }) {
+  if (config.usarMocks) {
+    return <FormularioPseSimulado onPagar={onPagar} />
+  }
+
+  return (
+    <form
+      id={ID_FORM_PSE}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        onPagar()
+      }}
+      className="flex flex-col gap-4"
+    >
+      <div className="flex items-start gap-3.5 rounded-campo border border-borde bg-fondo/60 p-5">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-azul-claro text-azul">
+          <Icono nombre="banco" tamano={20} />
+        </span>
+        <div className="text-sm leading-relaxed text-oscuro">
+          <p className="font-semibold">Pago en línea con PSE</p>
+          <p className="mt-1 text-gris">
+            Serás redirigido de forma segura a Mercado Pago para elegir tu banco y autorizar el pago con PSE. Al
+            finalizar, volverás automáticamente a Kamino para ver tus tiquetes.
+          </p>
+        </div>
+      </div>
     </form>
   )
 }

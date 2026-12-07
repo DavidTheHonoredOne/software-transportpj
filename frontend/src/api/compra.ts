@@ -1,6 +1,15 @@
 import { api } from './client'
 import type { Compra, Pago, PagoSolicitud, Reserva } from '@/types'
 
+export {
+  CLAVE_PAGO_PSE_PENDIENTE,
+  guardarContextoPagoPendiente,
+  leerContextoPagoPendiente,
+  limpiarContextoPagoPendiente,
+  tienePagoPendienteParaReserva,
+  type ContextoPagoPsePendiente,
+} from '@/lib/pagoPendienteStorage'
+
 export const compraApi = {
   reservar: (viajeId: string, sillas: number[]) =>
     api.post<Reserva>('/reservas', { viajeId, sillas }).then((r) => r.data),
