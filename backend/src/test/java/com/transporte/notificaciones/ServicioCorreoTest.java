@@ -122,6 +122,28 @@ class ServicioCorreoTest {
                 .doesNotContain("[CORREO MODO CONSOLA]");
     }
 
+    @Test
+    void enlaceRecuperacionUsaFrontendUrlDeProduccionSinDobleBarra() {
+        mailSenderDisponible = mailSender;
+        ServicioCorreo servicio = new ServicioCorreo(
+                provider,
+                "smtp-relay.brevo.com",
+                "kamino.notificaciones@gmail.com",
+                "clave-prueba-test",
+                "https://software-transportpj.vercel.app/"
+        );
+
+        servicio.enviarRecuperacionContrasena(CORREO, NOMBRE, TOKEN);
+
+        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender).send(captor.capture());
+        SimpleMailMessage mensaje = captor.getValue();
+        assertThat(mensaje.getFrom()).isEqualTo("kamino.notificaciones@gmail.com");
+        assertThat(mensaje.getText())
+                .contains("https://software-transportpj.vercel.app/recuperar?token=" + TOKEN)
+                .doesNotContain("vercel.app//recuperar");
+    }
+
     private ServicioCorreo crearServicio(String host, String username, String password) {
         return new ServicioCorreo(provider, host, username, password, "http://localhost:5173");
     }

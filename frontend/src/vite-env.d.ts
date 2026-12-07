@@ -5,6 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_RESERVA_MINUTOS?: string
   readonly VITE_GOOGLE_CLIENT_ID?: string
   readonly VITE_API_URL?: string
+  readonly VITE_API_BASE_URL?: string
 }
 
 interface ImportMeta {

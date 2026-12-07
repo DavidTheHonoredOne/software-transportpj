@@ -12,6 +12,8 @@ import org.springframework.web.cors.CorsConfigurationSource;
 
 class SecurityConfigCorsTest {
 
+    private static final String VERCEL_PROD_URL = "https://software-transportpj.vercel.app";
+
     @Test
     void corsSoportaFrontendUrlMultiplesOrigenesWildcardYSinBarraFinal() {
         SecurityConfig config = new SecurityConfig(
@@ -19,7 +21,7 @@ class SecurityConfigCorsTest {
                 null,
                 new ObjectMapper(),
                 "http://localhost:5173/, https://*.vercel.app/",
-                "https://kamino.vercel.app/"
+                VERCEL_PROD_URL + "/"
         );
 
         CorsConfigurationSource source = config.corsConfigurationSource();
@@ -27,15 +29,35 @@ class SecurityConfigCorsTest {
 
         assertThat(cors).isNotNull();
         assertThat(cors.getAllowedOriginPatterns())
-                .containsExactly("http://localhost:5173", "https://*.vercel.app", "https://kamino.vercel.app");
+                .containsExactly("http://localhost:5173", "https://*.vercel.app", VERCEL_PROD_URL);
         assertThat(cors.checkOrigin("http://localhost:5173")).isEqualTo("http://localhost:5173");
-        assertThat(cors.checkOrigin("https://preview-123.vercel.app")).isEqualTo("https://preview-123.vercel.app");
-        assertThat(cors.checkOrigin("https://kamino.vercel.app")).isEqualTo("https://kamino.vercel.app");
+        assertThat(cors.checkOrigin("https://software-transportpj-git-develop.vercel.app"))
+                .isEqualTo("https://software-transportpj-git-develop.vercel.app");
+        assertThat(cors.checkOrigin(VERCEL_PROD_URL)).isEqualTo(VERCEL_PROD_URL);
         assertThat(cors.checkOrigin("https://evil.example.com")).isNull();
         assertThat(cors.getAllowedMethods())
                 .containsExactlyInAnyOrder("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
         assertThat(cors.getAllowedHeaders())
                 .contains("Authorization", IdempotencyFilter.HEADER_KEY);
+    }
+
+    @Test
+    void corsAceptaDominioRealDeVercelSoloConAppFrontendUrl() {
+        SecurityConfig config = new SecurityConfig(
+                null,
+                null,
+                new ObjectMapper(),
+                "",
+                VERCEL_PROD_URL + "/"
+        );
+
+        CorsConfiguration cors = config.corsConfigurationSource()
+                .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/auth/login"));
+
+        assertThat(cors).isNotNull();
+        assertThat(cors.getAllowedOriginPatterns()).containsExactly(VERCEL_PROD_URL);
+        assertThat(cors.checkOrigin(VERCEL_PROD_URL)).isEqualTo(VERCEL_PROD_URL);
+        assertThat(cors.checkOrigin("https://otro-dominio.com")).isNull();
     }
 
     @Test

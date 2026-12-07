@@ -6,8 +6,9 @@ Backend del sistema web para una empresa de transporte intermunicipal de pasajer
 
 Implementa [`../docs/api.md`](../docs/api.md):
 
-- Servidor en **http://localhost:8000**
-- Todas las rutas bajo **`/api`** (ej. `POST http://localhost:8000/api/auth/login`)
+- Servidor local en **http://localhost:8000** (producción en Render: **https://software-transportpj.onrender.com**)
+- Todas las rutas bajo **`/api`** (ej. local `POST http://localhost:8000/api/auth/login`, nube `https://software-transportpj.onrender.com/api/auth/login`)
+- Healthcheck público sin autenticación: **`GET /api/health`** (`https://software-transportpj.onrender.com/api/health`)
 - JSON en camelCase, errores con el formato `{ codigo, mensaje, detalles }` del contrato
 - Autenticación con `Authorization: Bearer <token>`
 
@@ -43,9 +44,26 @@ Para probar con el frontend real, en `frontend/.env` poner `VITE_USE_MOCKS=false
 
 ## Cómo ejecutar localmente
 
-1. Copia `.env.example` a `.env` (o usa las variables por defecto) y asegúrate de tener PostgreSQL corriendo con la base `transporte_intermunicipal`, usuario `transporte_user` y contraseña `transporte_pass` (o con `docker compose up -d` en esta carpeta).
+1. Copia `.env.example` a `.env` (o usa las variables por defecto) y asegúrate de tener PostgreSQL 16 corriendo con la base `transportpj`, usuario `postgres` y contraseña `postgres` (`docker compose up -d` en esta carpeta).
 2. Ejecuta:
    ```bash
    mvn spring-boot:run
    ```
-   Flyway aplicará `V1__init_schema.sql` automáticamente y Hibernate validará todas las entidades en **http://localhost:8000/api**.
+   Flyway aplicará las migraciones automáticamente y Hibernate validará todas las entidades en **http://localhost:8000/api**.
+
+## Despliegue en la nube (Render + Neon PostgreSQL)
+
+- **Backend (Render):** https://software-transportpj.onrender.com
+- **API Base:** https://software-transportpj.onrender.com/api
+- **Healthcheck:** https://software-transportpj.onrender.com/api/health
+- **Frontend permitido en CORS (`APP_FRONTEND_URL`):** https://software-transportpj.vercel.app
+- **Imagen Docker:** `backend/Dockerfile` multi-stage (`maven:3.9-eclipse-temurin-17` -> `eclipse-temurin:17-jre-alpine` con `-XX:MaxRAMPercentage=75.0`).
+
+Variables de entorno requeridas en Render (definir valores en el panel de Render, nunca en Git):
+- `PORT` (inyectada automáticamente por Render)
+- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (o `SPRING_DATASOURCE_URL` hacia Neon PostgreSQL con `sslmode=require`)
+- `JWT_SECRET`, `JWT_EXPIRATION_MS`
+- `APP_FRONTEND_URL` (`https://software-transportpj.vercel.app`) y opcionalmente `CORS_ALLOWED_ORIGINS`
+- `GOOGLE_CLIENT_ID`
+- `PASARELA_PROVEEDOR`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PSE_BANCO_DEFECTO`, `MERCADOPAGO_SANDBOX_PAYER_EMAIL`
+- `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME` (ejemplo de correo remitente: `kamino.notificaciones@gmail.com`), `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE`
