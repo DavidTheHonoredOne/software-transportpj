@@ -36,12 +36,12 @@ public class AuthController {
     }
 
     @PostMapping("/registro")
-    public ResponseEntity<SesionResponse> registro(@RequestBody RegistroRequest request) {
+    public ResponseEntity<SesionResponse> registro(@Valid @RequestBody RegistroRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrar(request));
     }
 
     @PostMapping("/google")
-    public SesionResponse google(@RequestBody GoogleLoginRequest request) {
+    public SesionResponse google(@Valid @RequestBody GoogleLoginRequest request) {
         return authService.ingresarConGoogle(request);
     }
 
@@ -51,12 +51,12 @@ public class AuthController {
     }
 
     @PostMapping("/recuperar")
-    public ResponseEntity<RecuperarResponse> recuperar(@RequestBody RecuperarRequest request) {
+    public ResponseEntity<RecuperarResponse> recuperar(@Valid @RequestBody RecuperarRequest request) {
         return ResponseEntity.accepted().body(authService.solicitarRecuperacion(request));
     }
 
     @PostMapping("/restablecer")
-    public SesionResponse restablecer(@RequestBody RestablecerRequest request) {
+    public SesionResponse restablecer(@Valid @RequestBody RestablecerRequest request) {
         return authService.restablecerContrasena(request);
     }
 }

@@ -17,17 +17,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ExpiracionReservasService implements ExpiracionReservasHook {
-
-    private static final Logger log = LoggerFactory.getLogger(ExpiracionReservasService.class);
 
     private final CompraRepository compraRepository;
     private final TiqueteRepository tiqueteRepository;
@@ -48,10 +43,12 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
 
     @Transactional
     public void sincronizarSillasLibres(Integer idViaje) {
-        long libres = sillaRepository.countByViajeIdViajeAndEstado(idViaje, EstadoSilla.LIBRE);
-        viajeRepository.findById(idViaje).ifPresent(viaje -> {
-            viaje.setSillasLibres((int) libres);
-            viajeRepository.saveAndFlush(viaje);
+        viajeRepository.findByIdForUpdate(idViaje).ifPresent(viaje -> {
+            sillaRepository.flush();
+            long libres = sillaRepository.countByViajeIdViajeAndEstado(idViaje, EstadoSilla.LIBRE);
+            int libresInt = Math.toIntExact(libres);
+            viajeRepository.actualizarSillasLibres(idViaje, libresInt);
+            viaje.setSillasLibres(libresInt);
         });
     }
 
@@ -71,15 +68,6 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
         List<Compra> vencidas = compraRepository.findByViajeIdViajeAndEstadoAndExpiraEnLessThanEqual(
                 idViaje, EstadoCompra.PENDIENTE, ahora);
         expirarLista(vencidas, ahora);
-    }
-
-    @Scheduled(fixedDelayString = "${app.reserva.limpieza-ms:30000}")
-    public void tareaExpirarReservas() {
-        try {
-            liberarReservasExpiradas();
-        } catch (Exception ex) {
-            log.warn("Error al ejecutar limpieza programada de reservas expiradas", ex);
-        }
     }
 
     private void expirarLista(List<Compra> vencidas, OffsetDateTime ahora) {

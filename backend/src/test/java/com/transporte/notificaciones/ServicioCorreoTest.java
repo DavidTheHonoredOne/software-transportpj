@@ -6,7 +6,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -30,7 +29,28 @@ class ServicioCorreoTest {
     private static final String FRAGMENTO_CUERPO = "Abre este enlace";
 
     private final JavaMailSender mailSender = mock(JavaMailSender.class);
-    private final ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
+    private JavaMailSender mailSenderDisponible;
+    private final ObjectProvider<JavaMailSender> provider = new ObjectProvider<>() {
+        @Override
+        public JavaMailSender getObject(Object... args) {
+            return mailSenderDisponible;
+        }
+
+        @Override
+        public JavaMailSender getIfAvailable() {
+            return mailSenderDisponible;
+        }
+
+        @Override
+        public JavaMailSender getIfUnique() {
+            return mailSenderDisponible;
+        }
+
+        @Override
+        public JavaMailSender getObject() {
+            return mailSenderDisponible;
+        }
+    };
 
     private ListAppender<ILoggingEvent> appender;
     private Logger logger;
@@ -68,7 +88,7 @@ class ServicioCorreoTest {
 
     @Test
     void enviaConSmtpConfigurado() {
-        when(provider.getIfAvailable()).thenReturn(mailSender);
+        mailSenderDisponible = mailSender;
         ServicioCorreo servicio = crearServicio("smtp.kamino.test", "correo@kamino.test", "clave");
 
         servicio.enviarRecuperacionContrasena(CORREO, NOMBRE, TOKEN);
@@ -85,7 +105,7 @@ class ServicioCorreoTest {
 
     @Test
     void falloDeSmtpNoExponeElCuerpoNiElToken() {
-        when(provider.getIfAvailable()).thenReturn(mailSender);
+        mailSenderDisponible = mailSender;
         doThrow(new MailSendException("smtp caído"))
                 .when(mailSender).send(any(SimpleMailMessage.class));
         ServicioCorreo servicio = crearServicio("smtp.kamino.test", "correo@kamino.test", "clave");

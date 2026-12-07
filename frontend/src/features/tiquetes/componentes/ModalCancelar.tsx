@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { leerErrorApi } from '@/api/client'
 import { Aviso } from '@/components/Aviso'
 import { Boton } from '@/components/Boton'
@@ -20,20 +21,28 @@ interface ModalCancelarProps {
 export function ModalCancelar({ compra, abierto, onCerrar, onCancelada }: ModalCancelarProps) {
   const cotizacion = useCotizacionReembolso(compra.id, abierto)
   const cancelar = useCancelarCompra(compra.id)
+  const cancelandoRef = useRef(false)
   const varios = compra.tiquetes.length > 1
 
   const cerrar = () => {
+    cancelandoRef.current = false
     cancelar.reset()
     onCerrar()
   }
 
-  const confirmar = () =>
+  const confirmar = () => {
+    if (cancelandoRef.current || cancelar.isPending || !cotizacion.isSuccess) return
+    cancelandoRef.current = true
     cancelar.mutate(undefined, {
       onSuccess: (cancelada) => {
         cancelar.reset()
         onCancelada(cancelada)
       },
+      onSettled: () => {
+        cancelandoRef.current = false
+      },
     })
+  }
 
   return (
     <Modal

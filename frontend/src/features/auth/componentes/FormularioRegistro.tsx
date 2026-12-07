@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
@@ -40,6 +41,7 @@ export function FormularioRegistro() {
   const contrasena = useWatch({ control, name: 'contrasena' })
   const { errorGeneral, aplicar, limpiar } = useAplicarErrores(setError, camposApi)
 
+  const enviandoRef = useRef(false)
   const mutacion = useMutation({
     mutationFn: (d: DatosRegistro) =>
       authApi.registrar({
@@ -54,15 +56,22 @@ export function FormularioRegistro() {
       }),
     onSuccess: (sesion) => entrar(sesion),
     onError: aplicar,
+    onSettled: () => {
+      enviandoRef.current = false
+    },
   })
 
   return (
     <form
       noValidate
-      onSubmit={handleSubmit((datos) => {
-        limpiar()
-        mutacion.mutate(datos)
-      })}
+      onSubmit={(e) => {
+        void handleSubmit((datos) => {
+          if (enviandoRef.current || mutacion.isPending) return
+          enviandoRef.current = true
+          limpiar()
+          mutacion.mutate(datos)
+        })(e)
+      }}
     >
       {errorGeneral && (
         <Aviso titulo="No pudimos crear tu cuenta" className="mb-5">
