@@ -8,7 +8,7 @@ Proyecto universitario de Ingeniería de Software.
 ```
 Kamino/
 ├── frontend/   React + Vite + TypeScript (equipo de frontend)
-├── backend/    servidor real (equipo de backend) – por ahora vacío
+├── backend/    Spring Boot 3.4 + Java 17 + PostgreSQL 16 (API REST)
 ├── docs/
 │   ├── api.md        contrato de la API entre frontend y backend
 │   └── mockups.pdf   diseño de cada pantalla
@@ -36,7 +36,7 @@ Abrir http://localhost:5173. Otros comandos: `npm run lint` y `npm run build`.
 | `VITE_USE_MOCKS` | `true`: usa el backend falso (MSW) dentro del navegador. `false`: usa el backend real. |
 | `VITE_RESERVA_MINUTOS` | Minutos que se apartan las sillas mientras se paga. `10` normal; `1` para probar la expiración rápido. |
 | `VITE_GOOGLE_CLIENT_ID` | Client ID de Google. Vacío = el botón de Google simula el ingreso. |
-| `VITE_API_URL` | Ruta base de la API. Dejar en `/api`. |
+| `VITE_API_URL` | Ruta base de la API. Dejar en `/api` en local (en Vercel: `https://software-transportpj.onrender.com/api`). |
 | `BACKEND_URL` | Dónde está el backend real (por defecto `http://localhost:8000`). Solo se usa con `VITE_USE_MOCKS=false`. |
 
 Después de cambiar el `.env` hay que reiniciar `npm run dev`.
@@ -104,8 +104,7 @@ flowchart LR
 3. Reiniciar `npm run dev`. Vite reenvía cada `/api/...` al backend, así que **no hace falta
    configurar CORS** en desarrollo.
 
-Para producción se compila con `npm run build` y se publica `frontend/dist/` detrás del mismo
-dominio que la API (o se pone en `VITE_API_URL` la URL completa del backend y se habilita CORS).
+Para producción se compila con `npm run build` y se publica `frontend/dist/` en Vercel (`https://software-transportpj.vercel.app`) configurando `VITE_API_URL=https://software-transportpj.onrender.com/api` y habilitando CORS en el backend con `APP_FRONTEND_URL=https://software-transportpj.vercel.app`.
 
 Si falta un endpoint o cambia un campo, se actualiza primero `docs/api.md` y se avisa al otro equipo.
 
@@ -122,7 +121,7 @@ El backend usa por defecto una **pasarela simulada**. Para probar con **Mercado 
 | `MERCADOPAGO_ACCESS_TOKEN` | Access Token de credenciales de prueba de Mercado Pago. Sin valor por defecto. |
 | `MERCADOPAGO_PSE_BANCO_DEFECTO` | Código de institución financiera PSE si el frontend no envía un banco reconocido ni un código numérico. Por defecto `1007` (Bancolombia). |
 | `MERCADOPAGO_SANDBOX_PAYER_EMAIL` | Opcional: correo de prueba para `payer.email` en Sandbox y evitar el rechazo `cannot pay to yourself` cuando la app se creó con tu mismo correo. |
-| `APP_FRONTEND_URL` | URL pública del frontend; se usa para `callback_url` de PSE (`${APP_FRONTEND_URL}/pago/respuesta`). Por defecto `http://localhost:5173`. |
+| `APP_FRONTEND_URL` | URL pública del frontend (CORS, retorno PSE `${APP_FRONTEND_URL}/pago/respuesta` y enlaces de recuperación). Por defecto `http://localhost:5173` (en Render: `https://software-transportpj.vercel.app`). |
 
 Las credenciales **no se suben al repositorio**. Se pueden definir en un archivo local `backend/.env`
 (ignorado por `.gitignore`; `application.yml` lo carga si existe) o como variables de entorno.
@@ -153,3 +152,26 @@ $env:MERCADOPAGO_ACCESS_TOKEN = "..."
 | Tarjeta rechazada | Tarjeta terminada en `0000` (envía `OTHE`) o escribir explícitamente `OTHE`, `FUND` o `CONT` como titular. |
 | PSE | El backend devuelve estado `pendiente` con `redirectUrl`; el frontend redirige al banco y al volver a `/pago/respuesta` consulta `GET /pagos/:id` hasta obtener confirmación. |
 | Reembolso | Al cancelar una compra con reembolso > 0 %, se envía `POST /v1/orders/{id}/refund`; si la pasarela no lo aprueba, se responde `409 REEMBOLSO_NO_DISPONIBLE` y no se liberan las sillas. |
+
+## Despliegue en la nube
+
+### URLs reales comprobadas
+
+- **Frontend (Vercel):** https://software-transportpj.vercel.app
+- **Backend (Render):** https://software-transportpj.onrender.com
+- **API Base (Render):** https://software-transportpj.onrender.com/api
+- **Healthcheck público (Render):** https://software-transportpj.onrender.com/api/health
+- **Base de datos:** Neon PostgreSQL (PostgreSQL 16 serverless con `sslmode=require`)
+
+### Variables de entorno requeridas (solo nombres, sin secretos)
+
+- **Vercel (`frontend/`):**
+  - `VITE_USE_MOCKS` (`false` en producción)
+  - `VITE_API_URL` (`https://software-transportpj.onrender.com/api`)
+  - `VITE_RESERVA_MINUTOS`
+  - `VITE_GOOGLE_CLIENT_ID`
+- **Render (`backend/`):**
+  - **Servidor y base de datos (Neon PostgreSQL):** `PORT` (inyectada por Render), `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (o `SPRING_DATASOURCE_URL`)
+  - **Seguridad, CORS y OAuth:** `JWT_SECRET`, `JWT_EXPIRATION_MS`, `APP_FRONTEND_URL` (`https://software-transportpj.vercel.app`), `CORS_ALLOWED_ORIGINS` (opcional), `GOOGLE_CLIENT_ID`
+  - **Pasarela de pagos:** `PASARELA_PROVEEDOR`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PSE_BANCO_DEFECTO`, `MERCADOPAGO_SANDBOX_PAYER_EMAIL`
+  - **Correo SMTP (ej. Brevo):** `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME` (ejemplo de remitente: `kamino.notificaciones@gmail.com`), `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE`

@@ -1,15 +1,18 @@
 import axios, { AxiosError } from 'axios'
-import { config } from '@/config'
+import { config, normalizarApiUrl } from '@/config'
 import { useSesionStore } from '@/store/sesionStore'
 import type { ErrorApi } from '@/types'
 
 export const api = axios.create({
-  baseURL: config.apiUrl,
+  baseURL: normalizarApiUrl(config.apiUrl),
   headers: { 'Content-Type': 'application/json' },
   timeout: 15000,
 })
 
 api.interceptors.request.use((peticion) => {
+  if (peticion.baseURL) {
+    peticion.baseURL = normalizarApiUrl(peticion.baseURL)
+  }
   const { token } = useSesionStore.getState()
   if (token) peticion.headers.Authorization = `Bearer ${token}`
   return peticion

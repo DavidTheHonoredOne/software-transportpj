@@ -6,7 +6,8 @@ este contrato con MSW (`VITE_USE_MOCKS=true`).
 
 ## Convenciones
 
-- **URL base:** `/api` (configurable con `VITE_API_URL`).
+- **URL base:** `/api` en desarrollo local (`http://localhost:8000/api`) y `https://software-transportpj.onrender.com/api` en producción en Render (configurable en el frontend con `VITE_API_URL`).
+- **Healthcheck público:** `GET /health` devuelve `200 OK` con `{ "status": "ok" }` sin autenticación (en nube: `https://software-transportpj.onrender.com/api/health`).
 - **Formato:** JSON en UTF-8. Los nombres de los campos van en español y en camelCase.
 - **Fechas:** ISO 8601 con zona horaria de Colombia, por ejemplo `2026-12-02T06:30:00-05:00`.
   Las fechas sin hora usan el formato `YYYY-MM-DD`.
