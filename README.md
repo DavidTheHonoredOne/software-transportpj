@@ -12,7 +12,6 @@ Kamino/
 ├── docs/
 │   ├── api.md        contrato de la API entre frontend y backend
 │   └── mockups.pdf   diseño de cada pantalla
-├── CLAUDE.md   contexto general y reglas del negocio
 └── README.md
 ```
 

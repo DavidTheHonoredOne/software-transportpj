@@ -7,6 +7,7 @@ import { Entrada } from '@/components/Entrada'
 import { Insignia } from '@/components/Insignia'
 import { Selector } from '@/components/Selector'
 import { Spinner } from '@/components/Spinner'
+import { EsqueletoLista } from '../componentes/EsqueletoLista'
 import { Tarjeta } from '@/components/Tarjeta'
 import { formatearDuracion, formatearFechaLarga, formatearHora, hoyIso } from '@/lib/fechas'
 import type { DetallesCruce, ViajeAdmin } from '@/types'
@@ -468,10 +469,13 @@ export function AdminViajes() {
             </div>
 
             {viajesDiaQuery.isPending && (
-              <div className="flex items-center justify-center gap-3 py-8 text-sm text-gris">
-                <Spinner />
-                Cargando agenda del día...
-              </div>
+              <>
+                <div className="flex items-center justify-center gap-3 py-4 text-sm text-gris">
+                  <Spinner />
+                  Cargando agenda del día...
+                </div>
+                <EsqueletoLista forma="filas" filas={3} />
+              </>
             )}
 
             {viajesDiaQuery.isError && (

@@ -76,7 +76,7 @@ export function Resultados() {
               {filtrados.length === 0 ? (
                 <SinCoincidencias onQuitarFiltros={quitarFiltros} />
               ) : (
-                <div className="flex flex-col gap-4">
+                <div className="escalonado flex flex-col gap-4">
                   {filtrados.map((v) => (
                     <TarjetaViaje key={v.id} viaje={v} />
                   ))}

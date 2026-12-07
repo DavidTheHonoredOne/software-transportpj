@@ -1,26 +1,34 @@
+import { Icono } from '@/components/Icono'
+import { IconoInicio } from './IconoInicio'
 import { TarjetaBeneficio } from './TarjetaBeneficio'
 
-/** Reglas del negocio contadas al viajero: reserva de 10 min, 5 pasajeros y reembolso. */
+/** Reglas del negocio contadas al viajero: reserva de 10 min, 5 pasajeros, tiquete digital y pago seguro. */
 export function Beneficios() {
   return (
-    <div className="grid gap-5 md:grid-cols-3">
+    <div className="grid gap-5 sm:grid-cols-2">
       <TarjetaBeneficio
-        icono="reloj"
+        icono={<Icono nombre="reloj" tamano={18} />}
         tono="azul"
-        titulo="Sillas apartadas 10 min"
-        texto="Mientras pagas, nadie más las toma."
+        titulo="10 minutos para pagar"
+        texto="Tus sillas quedan apartadas solo para ti mientras completas el pago."
       />
       <TarjetaBeneficio
-        icono="usuarios"
+        icono={<Icono nombre="usuarios" tamano={18} />}
         tono="azul"
-        titulo="Hasta 5 pasajeros"
-        texto="Compra para tu familia en una sola vez."
+        titulo="Toda la familia, una compra"
+        texto="Hasta 5 pasajeros, cada uno con su nombre, documento y silla."
       />
       <TarjetaBeneficio
-        icono="reembolso"
-        tono="naranja"
-        titulo="Cancela con reembolso"
-        texto="90 % con más de 24 h, 50 % hasta 2 h antes."
+        icono={<IconoInicio nombre="celular" tamano={18} />}
+        tono="azul"
+        titulo="Tu tiquete en el celular"
+        texto="Lo recibes al instante con código QR. También puedes descargarlo en PDF."
+      />
+      <TarjetaBeneficio
+        icono={<IconoInicio nombre="escudo" tamano={18} />}
+        tono="azul"
+        titulo="Pagos protegidos"
+        texto="El pago lo valida una pasarela segura y te avisamos si quedó aprobado, rechazado o pendiente."
       />
     </div>
   )
