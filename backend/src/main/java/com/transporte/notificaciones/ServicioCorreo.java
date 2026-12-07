@@ -1,5 +1,11 @@
 package com.transporte.notificaciones;
 
+import jakarta.mail.internet.MimeMessage;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,6 +13,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
 /**
@@ -42,45 +49,310 @@ public class ServicioCorreo {
 
     public void enviarRecuperacionContrasena(String correoDestino, String nombre, String token) {
         String enlace = frontendUrl + "/recuperar?token=" + token;
-        String saludo = isBlank(nombre) ? "Hola" : "Hola " + nombre.trim();
+        String nombreMostrar = isBlank(nombre) ? "cliente" : nombre.trim();
         String asunto = "Restablece tu contraseña de Kamino";
-        String cuerpo = saludo + ",\n\n"
+        String textoPlano = construirRecuperacionTextoPlano(nombreMostrar, enlace);
+        String cuerpoHtml = construirRecuperacionHtml(nombreMostrar, enlace);
+        enviar(correoDestino, asunto, cuerpoHtml, true, textoPlano);
+    }
+
+    private static String construirRecuperacionTextoPlano(String nombre, String enlace) {
+        return "Hola " + nombre + ",\n\n"
                 + "Recibimos una solicitud para restablecer tu contraseña en Kamino.\n"
                 + "Abre este enlace para crear una nueva contraseña:\n\n"
                 + enlace + "\n\n"
                 + "El enlace vence en 30 minutos. Si no solicitaste este cambio, ignora este mensaje.\n\n"
                 + "Equipo Kamino";
-        enviar(correoDestino, asunto, cuerpo);
+    }
+
+    private static String construirRecuperacionHtml(String nombre, String enlace) {
+        String plantilla = """
+                <!DOCTYPE html>
+                <html lang="es">
+                <head>
+                  <meta charset="UTF-8">
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                  <title>Recupera tu contraseña de Kamino</title>
+                  <style>
+                    @media only screen and (max-width: 620px) {
+                      .kamino-card { width: 100% !important; }
+                      .kamino-pad { padding: 20px !important; }
+                    }
+                  </style>
+                </head>
+                <body style="margin:0; padding:0; background-color:#F8FAFC;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                         style="background-color:#F8FAFC;">
+                    <tr>
+                      <td align="center" style="padding:24px 12px;">
+                        <table role="presentation" class="kamino-card" width="600" cellpadding="0" cellspacing="0"
+                               border="0" style="width:100%; max-width:600px; background-color:#FFFFFF;
+                               border-radius:14px; overflow:hidden; box-shadow:0 6px 18px rgba(14,23,42,0.08);
+                               font-family:Arial,Helvetica,sans-serif; color:#0E172A;">
+                          <tr>
+                            <td style="background-color:#0E172A; padding:24px 28px;">
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                  <td style="font-size:24px; font-weight:bold; color:#FFFFFF;
+                                             letter-spacing:0.5px;">Kamino</td>
+                                  <td align="right">
+                                    <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
+                                                 padding:6px 10px; border-radius:999px; font-size:11px;
+                                                 font-weight:bold; letter-spacing:0.5px;">SEGURIDAD</span>
+                                  </td>
+                                </tr>
+                              </table>
+                              <h1 style="margin:18px 0 0; font-size:22px; line-height:30px; color:#FFFFFF;">
+                                Recupera tu contraseña de Kamino
+                              </h1>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td class="kamino-pad" style="padding:28px;">
+                              <p style="margin:0 0 12px; font-size:15px; line-height:23px;">
+                                Hola <strong>{{NOMBRE}}</strong>,
+                              </p>
+                              <p style="margin:0 0 22px; font-size:14px; line-height:22px; color:#334155;">
+                                Recibimos una solicitud para restablecer la contraseña de tu cuenta en Kamino.
+                              </p>
+
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                  <td align="center" style="padding:0 0 22px;">
+                                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                                      <tr>
+                                        <td align="center" bgcolor="#2563EB" style="border-radius:10px;">
+                                          <a href="{{ENLACE}}" target="_blank"
+                                             style="display:inline-block; padding:13px 26px; font-size:14px;
+                                                    font-weight:bold; color:#FFFFFF; text-decoration:none;">
+                                            Restablecer mi contraseña
+                                          </a>
+                                        </td>
+                                      </tr>
+                                    </table>
+                                  </td>
+                                </tr>
+                              </table>
+
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                                     style="background-color:#EFF6FF; border:1px solid #BFDBFE;
+                                     border-radius:10px;">
+                                <tr>
+                                  <td style="padding:14px 16px; font-size:13px; line-height:20px; color:#1E3A8A;">
+                                    <strong>El enlace vence en 30 minutos.</strong><br>
+                                    Si el botón no funciona, copia y pega este enlace:<br>
+                                    <span style="color:#2563EB; word-break:break-all;">{{ENLACE}}</span>
+                                  </td>
+                                </tr>
+                              </table>
+
+                              <p style="margin:18px 0 0; font-size:13px; line-height:20px; color:#475569;">
+                                Si no solicitaste este cambio, ignora este mensaje. Tu contraseña no cambiará.
+                              </p>
+                              <p style="margin:24px 0 0; font-size:14px; line-height:22px; color:#0E172A;">
+                                Equipo Kamino
+                              </p>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="background-color:#0E172A; padding:18px 28px; text-align:center;
+                                       font-size:12px; line-height:18px; color:#CBD5E1;">
+                              © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                            </td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                </body>
+                </html>
+                """;
+
+        return plantilla
+                .replace("{{NOMBRE}}", escaparHtml(nombre))
+                .replace("{{ENLACE}}", escaparHtml(enlace));
     }
 
     public void enviarComprobanteCompra(ComprobanteCompra comprobante) {
         String nombre = isBlank(comprobante.nombreComprador())
                 ? "cliente"
                 : comprobante.nombreComprador().trim();
-        StringBuilder cuerpo = new StringBuilder();
-        cuerpo.append("Hola ").append(nombre).append(",\n\n")
-                .append("Tu compra en Kamino fue confirmada. Este es tu comprobante:\n\n")
-                .append("Código de compra: ").append(comprobante.codigoCompra()).append('\n')
-                .append("Ruta: ").append(comprobante.origen())
-                .append(" -> ").append(comprobante.destino()).append('\n')
-                .append("Salida: ").append(comprobante.fechaSalida()).append('\n')
-                .append("Total pagado: COP ").append(formatearPesos(comprobante.total())).append('\n')
-                .append("\nPasajeros y tiquetes:\n");
-        for (String detalle : comprobante.detalleTiquetes()) {
-            cuerpo.append("- ").append(detalle).append('\n');
-        }
-        cuerpo.append("\nPresenta el código de tu tiquete al abordar.\n\nEquipo Kamino");
-
-        enviar(comprobante.correoDestino(), "Comprobante de compra Kamino", cuerpo.toString());
+        String cuerpo = construirComprobanteHtml(comprobante, nombre);
+        enviar(comprobante.correoDestino(), "Comprobante de compra Kamino", cuerpo, true);
     }
 
-    private void enviar(String correoDestino, String asunto, String cuerpo) {
+    private String construirComprobanteHtml(ComprobanteCompra comprobante, String nombre) {
+        StringBuilder filas = new StringBuilder();
+        int indice = 0;
+        for (String detalle : comprobante.detalleTiquetes()) {
+            String[] partes = separarDetalle(detalle);
+            String silla = partes[0];
+            String pasajero = partes[1];
+            String codigo = partes[2];
+            String fondo = indice % 2 == 0 ? "#FFFFFF" : "#F8FAFC";
+            filas.append("<tr style=\"background-color:").append(fondo).append(";\">")
+                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:13px; ")
+                    .append("color:#0E172A; text-align:center;\">")
+                    .append(escaparHtml(silla)).append("</td>")
+                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:13px; ")
+                    .append("color:#0E172A;\">")
+                    .append(escaparHtml(pasajero)).append("</td>")
+                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:12px; ")
+                    .append("color:#2563EB; word-break:break-all;\">")
+                    .append(escaparHtml(codigo)).append("</td></tr>");
+            indice++;
+        }
+        if (filas.isEmpty()) {
+            filas.append("<tr><td colspan=\"3\" style=\"padding:14px; text-align:center; ")
+                    .append("font-size:13px; color:#64748B;\">Sin tiquetes asociados.</td></tr>");
+        }
+
+        String plantilla = """
+                <!DOCTYPE html>
+                <html lang="es">
+                <head>
+                  <meta charset="UTF-8">
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                  <title>Comprobante de compra Kamino</title>
+                  <style>
+                    @media only screen and (max-width: 620px) {
+                      .kamino-card { width: 100% !important; }
+                      .kamino-pad { padding: 20px !important; }
+                    }
+                  </style>
+                </head>
+                <body style="margin:0; padding:0; background-color:#F8FAFC;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                         style="background-color:#F8FAFC;">
+                    <tr>
+                      <td align="center" style="padding:24px 12px;">
+                        <table role="presentation" class="kamino-card" width="600" cellpadding="0" cellspacing="0"
+                               border="0" style="width:100%; max-width:600px; background-color:#FFFFFF;
+                               border-radius:14px; overflow:hidden; box-shadow:0 6px 18px rgba(14,23,42,0.08);
+                               font-family:Arial,Helvetica,sans-serif; color:#0E172A;">
+                          <tr>
+                            <td style="background-color:#0E172A; padding:24px 28px;">
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                  <td style="font-size:24px; font-weight:bold; color:#FFFFFF;
+                                             letter-spacing:0.5px;">Kamino</td>
+                                  <td align="right">
+                                    <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
+                                                 padding:6px 10px; border-radius:999px; font-size:11px;
+                                                 font-weight:bold; letter-spacing:0.5px;">COMPROBANTE</span>
+                                  </td>
+                                </tr>
+                              </table>
+                              <h1 style="margin:18px 0 0; font-size:22px; line-height:30px; color:#FFFFFF;">
+                                Comprobante de compra Kamino
+                              </h1>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td class="kamino-pad" style="padding:28px;">
+                              <p style="margin:0 0 12px; font-size:15px; line-height:23px;">
+                                Hola <strong>{{NOMBRE}}</strong>,
+                              </p>
+                              <p style="margin:0 0 22px; font-size:14px; line-height:22px; color:#334155;">
+                                Tu compra en Kamino fue confirmada. Este es tu comprobante:
+                              </p>
+
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                                     style="background-color:#F8FAFC; border:1px solid #E2E8F0;
+                                     border-radius:12px; padding:18px;">
+                                <tr>
+                                  <td style="padding:18px 18px 0;">
+                                    <span style="display:inline-block; background-color:#DBEAFE; color:#2563EB;
+                                                 padding:6px 10px; border-radius:999px; font-size:11px;
+                                                 font-weight:bold; letter-spacing:0.5px;">CÓDIGO DE COMPRA</span>
+                                    <div style="margin-top:10px; font-size:20px; line-height:26px;
+                                                font-weight:bold; color:#0E172A;">{{CODIGO}}</div>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:16px 18px 0; font-size:14px; line-height:23px; color:#334155;">
+                                    <strong style="color:#0E172A;">Ruta:</strong> {{ORIGEN}} &rarr; {{DESTINO}}<br>
+                                    <strong style="color:#0E172A;">Salida:</strong> {{SALIDA}}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:18px;">
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                                           border="0" style="background-color:#FFF7ED; border:1px solid #FED7AA;
+                                           border-radius:10px;">
+                                      <tr>
+                                        <td style="padding:14px 16px; font-size:13px; font-weight:bold;
+                                                   color:#9A3412;">Total pagado</td>
+                                        <td align="right" style="padding:14px 16px; font-size:22px;
+                                                                 font-weight:bold; color:#F97316;">
+                                          COP {{TOTAL}}
+                                        </td>
+                                      </tr>
+                                    </table>
+                                  </td>
+                                </tr>
+                              </table>
+
+                              <p style="margin:24px 0 10px; font-size:14px; font-weight:bold; color:#2563EB;">
+                                Pasajeros y tiquetes
+                              </p>
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                                     style="border-collapse:collapse; border:1px solid #E2E8F0;
+                                     border-radius:10px; overflow:hidden;">
+                                <tr style="background-color:#0E172A;">
+                                  <th align="center" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
+                                                            letter-spacing:0.5px;">SILLA</th>
+                                  <th align="left" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
+                                                          letter-spacing:0.5px;">PASAJERO</th>
+                                  <th align="left" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
+                                                          letter-spacing:0.5px;">CÓDIGO DE TIQUETE</th>
+                                </tr>
+                                {{FILAS}}
+                              </table>
+
+                              <p style="margin:16px 0 0; font-size:13px; line-height:20px; color:#475569;">
+                                Presenta el código de tu tiquete al abordar.
+                              </p>
+                              <p style="margin:24px 0 0; font-size:14px; line-height:22px; color:#0E172A;">
+                                Buen viaje,<br><strong>Equipo Kamino</strong>
+                              </p>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="background-color:#0E172A; padding:18px 28px; text-align:center;
+                                       font-size:12px; line-height:18px; color:#CBD5E1;">
+                              © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                            </td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                </body>
+                </html>
+                """;
+
+        return plantilla
+                .replace("{{NOMBRE}}", escaparHtml(nombre))
+                .replace("{{CODIGO}}", escaparHtml(comprobante.codigoCompra()))
+                .replace("{{ORIGEN}}", escaparHtml(comprobante.origen()))
+                .replace("{{DESTINO}}", escaparHtml(comprobante.destino()))
+                .replace("{{SALIDA}}", escaparHtml(formatearFecha(comprobante.fechaSalida())))
+                .replace("{{TOTAL}}", formatearPesos(comprobante.total()))
+                .replace("{{FILAS}}", filas.toString());
+    }
+
+    private void enviar(String correoDestino, String asunto, String cuerpo, boolean html) {
+        enviar(correoDestino, asunto, cuerpo, html, null);
+    }
+
+    private void enviar(String correoDestino, String asunto, String cuerpo, boolean html, String textoPlano) {
         if (isBlank(correoDestino)) {
             log.warn("[CORREO] No se envía '{}': el destinatario está vacío.", asunto);
             return;
         }
         if (!smtpConfigurado()) {
-            registrarEnConsola(correoDestino, asunto, cuerpo);
+            registrarEnConsola(correoDestino, asunto, textoPlano != null ? textoPlano : cuerpo);
             return;
         }
 
@@ -92,14 +364,31 @@ public class ServicioCorreo {
         }
 
         try {
-            SimpleMailMessage mensaje = new SimpleMailMessage();
-            if (!remitente.isBlank()) {
-                mensaje.setFrom(remitente);
+            if (html) {
+                MimeMessage mensaje = mailSender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(
+                        mensaje, true, StandardCharsets.UTF_8.name());
+                if (!remitente.isBlank()) {
+                    helper.setFrom(remitente);
+                }
+                helper.setTo(correoDestino.trim());
+                helper.setSubject(asunto);
+                if (textoPlano != null) {
+                    helper.setText(textoPlano, cuerpo);
+                } else {
+                    helper.setText(cuerpo, true);
+                }
+                mailSender.send(mensaje);
+            } else {
+                SimpleMailMessage mensaje = new SimpleMailMessage();
+                if (!remitente.isBlank()) {
+                    mensaje.setFrom(remitente);
+                }
+                mensaje.setTo(correoDestino.trim());
+                mensaje.setSubject(asunto);
+                mensaje.setText(cuerpo);
+                mailSender.send(mensaje);
             }
-            mensaje.setTo(correoDestino.trim());
-            mensaje.setSubject(asunto);
-            mensaje.setText(cuerpo);
-            mailSender.send(mensaje);
             log.info("[CORREO ENVIADO] '{}' a {}", asunto, correoDestino);
         } catch (Exception ex) {
             // No se imprime el cuerpo ni el enlace de recuperación: puede contener tokens.
@@ -114,6 +403,61 @@ public class ServicioCorreo {
 
     private static void registrarEnConsola(String correoDestino, String asunto, String cuerpo) {
         log.info("[CORREO MODO CONSOLA] Para: {}\nAsunto: {}\n{}", correoDestino, asunto, cuerpo);
+    }
+
+    private static String[] separarDetalle(String detalle) {
+        String texto = detalle == null ? "" : detalle.trim();
+        String silla = "";
+        String sinSilla = texto;
+        if (texto.startsWith("Silla ")) {
+            int separador = texto.indexOf(" - ");
+            if (separador > 6) {
+                silla = texto.substring(6, separador).trim();
+                sinSilla = texto.substring(separador + 3);
+            } else {
+                silla = texto.substring(6).trim();
+                sinSilla = "";
+            }
+        }
+
+        String pasajero = sinSilla.trim();
+        String codigo = "";
+        int marcadorCodigo = sinSilla.lastIndexOf(" - Código ");
+        if (marcadorCodigo >= 0) {
+            pasajero = sinSilla.substring(0, marcadorCodigo).trim();
+            codigo = sinSilla.substring(marcadorCodigo + " - Código ".length()).trim();
+        }
+        return new String[] { silla, pasajero, codigo };
+    }
+
+    private static String formatearFecha(String fechaIso) {
+        if (isBlank(fechaIso)) {
+            return "";
+        }
+        try {
+            OffsetDateTime fecha = OffsetDateTime.parse(fechaIso.trim());
+            DateTimeFormatter formato = DateTimeFormatter.ofPattern(
+                    "EEEE, d 'de' MMMM 'de' yyyy 'a las' HH:mm",
+                    Locale.forLanguageTag("es-CO"));
+            String texto = fecha.atZoneSameInstant(ZoneId.of("America/Bogota")).format(formato);
+            if (texto.isEmpty()) {
+                return texto;
+            }
+            return String.valueOf(Character.toUpperCase(texto.charAt(0))) + texto.substring(1);
+        } catch (DateTimeParseException ex) {
+            return fechaIso.trim();
+        }
+    }
+
+    private static String escaparHtml(String valor) {
+        if (valor == null) {
+            return "";
+        }
+        return valor.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     private static String formatearPesos(long valor) {
