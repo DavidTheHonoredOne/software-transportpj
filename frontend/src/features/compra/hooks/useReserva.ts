@@ -4,6 +4,7 @@ import { compraApi, limpiarContextoPagoPendiente, tienePagoPendienteParaReserva 
 import { leerErrorApi } from '@/api/client'
 import { useCompraStore } from '@/store/compraStore'
 import { useSesionStore } from '@/store/sesionStore'
+import { emitirToast } from '@/lib/toasts'
 import { claveMapa } from './useViaje'
 import { useSegundosRestantes } from './useSegundosRestantes'
 
@@ -70,8 +71,10 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
       }
       return compraApi.cambiarSillas(reserva.id, sillas)
     },
-    onSuccess: (nueva) => {
+    onSuccess: (nueva, pedidas) => {
       setAviso(null)
+      const agregada = nueva ? pedidas.find((s) => !sillas.includes(s)) : undefined
+      if (agregada !== undefined) emitirToast(`Silla ${agregada} apartada para ti.`)
       if (nueva) guardarReserva(nueva)
       else limpiar()
       onSillasCambiaron(nueva?.sillas ?? [])

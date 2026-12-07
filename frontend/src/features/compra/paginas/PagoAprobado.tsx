@@ -8,6 +8,7 @@ import { BotonEnlace } from '@/components/BotonEnlace'
 import { CargandoPagina } from '@/components/CargandoPagina'
 import { Icono } from '@/components/Icono'
 import { TarjetaEstado } from '@/components/TarjetaEstado'
+import { emitirToastUnaVez } from '@/lib/toasts'
 import { useCompraStore } from '@/store/compraStore'
 import { EncabezadoAprobado } from '../componentes/EncabezadoAprobado'
 import { TiqueteViaje } from '../componentes/TiqueteViaje'
@@ -24,6 +25,11 @@ export function PagoAprobado() {
     void queryClient.invalidateQueries({ queryKey: ['compras', 'lista'] })
     void queryClient.invalidateQueries({ queryKey: ['viajes'] })
   }, [limpiar, queryClient])
+
+  // Confirmación breve, una sola vez por compra (vale para tarjeta y para el retorno de PSE).
+  useEffect(() => {
+    if (compra.isSuccess) emitirToastUnaVez(`pago-${compraId}`, 'Listo, recibimos tu pago.')
+  }, [compra.isSuccess, compraId])
 
   if (compra.isPending) return <CargandoPagina texto="Cargando tus tiquetes…" />
   if (compra.isError) {

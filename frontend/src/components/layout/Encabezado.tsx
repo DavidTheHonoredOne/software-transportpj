@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from 'react-router'
+import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSesionStore } from '@/store/sesionStore'
 import { iniciales } from '@/lib/formato'
@@ -6,12 +6,21 @@ import { Logo } from '../Logo'
 import { BotonEnlace } from '../BotonEnlace'
 import { Contenedor } from '../Contenedor'
 
-const claseEnlace = ({ isActive }: { isActive: boolean }) =>
-  [
-    'relative flex h-full items-center text-[15px] font-semibold transition-colors',
-    'after:absolute after:inset-x-0 after:bottom-3.5 after:h-[3px] after:rounded-full',
-    isActive ? 'text-azul after:bg-azul' : 'text-gris hover:text-oscuro after:bg-transparent',
-  ].join(' ')
+/** En "/" el encabezado es oscuro para fundirse con la portada; en el resto, blanco. */
+const claseEnlace =
+  (oscuro: boolean) =>
+  ({ isActive }: { isActive: boolean }) =>
+    [
+      'relative flex h-full items-center text-[15px] font-semibold transition-colors',
+      'after:absolute after:inset-x-0 after:bottom-3.5 after:h-[3px] after:rounded-full',
+      oscuro
+        ? isActive
+          ? 'text-white after:bg-white'
+          : 'text-[#d0d5dd] hover:text-white after:bg-transparent'
+        : isActive
+          ? 'text-azul after:bg-azul'
+          : 'text-gris hover:text-oscuro after:bg-transparent',
+    ].join(' ')
 
 interface EncabezadoProps {
   /** En el panel admin el encabezado ocupa todo el ancho. */
@@ -24,6 +33,8 @@ export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
   const cerrarSesion = useSesionStore((s) => s.cerrar)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const oscuro = useLocation().pathname === '/'
+  const enlace = claseEnlace(oscuro)
 
   const salir = () => {
     cerrarSesion({ voluntario: true })
@@ -33,40 +44,49 @@ export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
 
   const contenido = (
     <div className="flex h-[66px] items-center justify-between gap-4">
-      <Logo />
+      <Logo tono={oscuro ? 'claro' : 'oscuro'} />
       <nav aria-label="Principal" className="flex h-full items-center gap-6">
-        <NavLink to="/" end className={claseEnlace}>
+        <NavLink to="/" end className={enlace}>
           Buscar viajes
         </NavLink>
         {usuario ? (
           <>
-            <NavLink to="/mis-tiquetes" className={claseEnlace}>
+            <NavLink to="/mis-tiquetes" className={enlace}>
               Mis tiquetes
             </NavLink>
             {usuario.rol === 'admin' && (
-              <NavLink to="/admin" className={claseEnlace}>
+              <NavLink to="/admin" className={enlace}>
                 Administración
               </NavLink>
             )}
-            <span className="h-9 w-px bg-borde" aria-hidden="true" />
+            <span className={`h-9 w-px ${oscuro ? 'bg-white/15' : 'bg-borde'}`} aria-hidden="true" />
             <div className="flex items-center gap-3">
               <span
-                className="flex size-9 items-center justify-center rounded-full bg-azul-claro text-sm font-bold text-azul"
+                className={`flex size-9 items-center justify-center rounded-full text-sm font-bold ${
+                  oscuro ? 'bg-white/10 text-white' : 'bg-azul-claro text-azul'
+                }`}
                 title={`${usuario.nombres} ${usuario.apellidos}`}
               >
                 {iniciales(usuario.nombres, usuario.apellidos)}
               </span>
-              <button type="button" onClick={salir} className="text-[15px] font-medium text-gris hover:text-oscuro">
+              <button type="button" onClick={salir} className={`text-[15px] font-medium transition-colors ${
+                  oscuro ? 'text-[#d0d5dd] hover:text-white' : 'text-gris hover:text-oscuro'
+                }`}>
                 Salir
               </button>
             </div>
           </>
         ) : (
           <>
-            <NavLink to="/ingresar" className={claseEnlace}>
+            <NavLink to="/ingresar" className={enlace}>
               Ingresar
             </NavLink>
-            <BotonEnlace to="/registro" tamano="sm" className="h-10">
+            <BotonEnlace
+              to="/registro"
+              tamano="sm"
+              variante={oscuro ? 'secundario' : 'primario'}
+              className={oscuro ? 'h-10 border-white' : 'h-10'}
+            >
               Crear cuenta
             </BotonEnlace>
           </>
@@ -76,7 +96,9 @@ export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
   )
 
   return (
-    <header className="no-imprimir sticky top-0 z-30 border-b border-borde bg-white">
+    <header
+      className={`no-imprimir sticky top-0 z-30 ${oscuro ? 'bg-oscuro' : 'border-b border-borde bg-white'}`}
+    >
       {anchoCompleto ? <div className="px-6 lg:px-[84px]">{contenido}</div> : <Contenedor>{contenido}</Contenedor>}
     </header>
   )

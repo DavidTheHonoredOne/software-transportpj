@@ -3,7 +3,7 @@ import { Icono } from '@/components/Icono'
 export function EncabezadoAprobado({ compraId }: { compraId: string }) {
   return (
     <header className="flex items-center gap-4">
-      <span className="flex size-[88px] shrink-0 items-center justify-center rounded-full bg-[#d1fadf]">
+      <span className="check-animado flex size-[88px] shrink-0 items-center justify-center rounded-full bg-[#d1fadf]">
         <span className="flex size-[68px] items-center justify-center rounded-full bg-[#17b26a] text-white">
           <Icono nombre="check" tamano={34} strokeWidth={3} />
         </span>

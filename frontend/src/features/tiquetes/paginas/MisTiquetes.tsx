@@ -30,7 +30,7 @@ export function MisTiquetes() {
         <PestanasCompras activo={filtro} onCambiar={cambiar} />
       </div>
 
-      <section className="mt-7 flex flex-col gap-4" aria-live="polite" aria-busy={compras.isPending}>
+      <section className="escalonado mt-7 flex flex-col gap-4" aria-live="polite" aria-busy={compras.isPending}>
         {compras.isPending && [0, 1, 2].map((i) => <TarjetaCompraCargando key={i} />)}
 
         {compras.isError && (

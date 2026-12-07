@@ -8,6 +8,7 @@ import { Icono } from '@/components/Icono'
 import { Insignia, type TonoInsignia } from '@/components/Insignia'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
+import { EsqueletoLista } from '../componentes/EsqueletoLista'
 import { Tarjeta } from '@/components/Tarjeta'
 import { iniciales } from '@/lib/formato'
 import type { EstadoBus } from '@/types'
@@ -156,10 +157,13 @@ export function AdminFlota() {
           </div>
 
           {busesQuery.isPending && (
-            <div className="mt-4 flex items-center justify-center gap-3 py-10 text-sm text-gris">
-              <Spinner />
-              Cargando buses...
-            </div>
+            <>
+              <div className="mt-4 flex items-center justify-center gap-3 py-4 text-sm text-gris">
+                <Spinner />
+                Cargando buses...
+              </div>
+              <EsqueletoLista forma="tarjetas" filas={2} />
+            </>
           )}
 
           {busesQuery.isError && (
@@ -201,10 +205,13 @@ export function AdminFlota() {
           </div>
 
           {conductoresQuery.isPending && (
-            <div className="mt-4 flex items-center justify-center gap-3 py-10 text-sm text-gris">
-              <Spinner />
-              Cargando conductores...
-            </div>
+            <>
+              <div className="mt-4 flex items-center justify-center gap-3 py-4 text-sm text-gris">
+                <Spinner />
+                Cargando conductores...
+              </div>
+              <EsqueletoLista forma="tarjetas" filas={2} />
+            </>
           )}
 
           {conductoresQuery.isError && (

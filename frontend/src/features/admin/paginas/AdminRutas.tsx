@@ -8,6 +8,7 @@ import { Entrada } from '@/components/Entrada'
 import { Icono } from '@/components/Icono'
 import { Insignia } from '@/components/Insignia'
 import { Spinner } from '@/components/Spinner'
+import { EsqueletoLista } from '../componentes/EsqueletoLista'
 import { Tarjeta } from '@/components/Tarjeta'
 import { formatearDuracion } from '@/lib/fechas'
 import { formatearPrecio } from '@/lib/formato'
@@ -226,10 +227,13 @@ export function AdminRutas() {
           </div>
 
           {rutasQuery.isPending && (
-            <div className="flex items-center justify-center gap-3 py-12 text-sm text-gris">
-              <Spinner />
-              Cargando rutas...
-            </div>
+            <>
+              <div className="flex items-center justify-center gap-3 py-4 text-sm text-gris">
+                <Spinner />
+                Cargando rutas...
+              </div>
+              <EsqueletoLista forma="filas" filas={4} />
+            </>
           )}
 
           {rutasQuery.isError && (

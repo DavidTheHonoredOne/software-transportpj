@@ -13,7 +13,7 @@ export function TarjetaViaje({ viaje }: { viaje: ViajeResumen }) {
 
   return (
     <article
-      className={`flex flex-col gap-4 rounded-tarjeta border border-borde p-5 sm:flex-row sm:items-center sm:px-6 ${
+      className={`flex flex-col gap-4 rounded-tarjeta border border-borde p-5 transition-shadow duration-200 hover:shadow-flotante sm:flex-row sm:items-center sm:px-6 ${
         agotado ? 'bg-[#fafbfc]' : 'bg-white'
       }`}
       aria-label={`Salida ${formatearHora(viaje.salida)}, ${agotado ? 'agotado' : `${viaje.sillasLibres} sillas libres`}`}

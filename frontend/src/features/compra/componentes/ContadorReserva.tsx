@@ -10,6 +10,7 @@ interface ContadorReservaProps {
 export function ContadorReserva({ segundos, etiqueta = 'Reserva activa' }: ContadorReservaProps) {
   const activa = segundos !== null
   const urgente = activa && segundos <= 60
+  const aviso = activa && segundos <= 120
   return (
     <div className="flex items-center justify-between rounded-campo bg-oscuro-2 px-4 py-4">
       <span className="text-sm text-[#d0d5dd]">{activa ? etiqueta : 'Elige tus sillas'}</span>
@@ -17,8 +18,14 @@ export function ContadorReserva({ segundos, etiqueta = 'Reserva activa' }: Conta
         role="timer"
         aria-live={urgente ? 'assertive' : 'off'}
         aria-label={activa ? `Quedan ${formatearReloj(segundos)} minutos de reserva` : 'Reserva sin iniciar'}
-        className={`text-[28px] leading-none font-extrabold tabular-nums ${
-          !activa ? 'text-white/30' : urgente ? 'text-[#fd853a]' : 'text-[#fdb67b]'
+        className={`text-[28px] leading-none font-extrabold tabular-nums transition-colors duration-200 ${
+          !activa
+            ? 'text-white/30'
+            : urgente
+              ? 'pulso-suave text-[#f97066]'
+              : aviso
+                ? 'pulso-suave text-naranja'
+                : 'text-[#fdb67b]'
         }`}
       >
         {formatearReloj(activa ? segundos : config.reservaMinutos * 60)}

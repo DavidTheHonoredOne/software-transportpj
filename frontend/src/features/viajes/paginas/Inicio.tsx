@@ -1,9 +1,13 @@
 import { Contenedor } from '@/components/Contenedor'
 import { hoyIso } from '@/lib/fechas'
-import { Beneficios } from '../componentes/Beneficios'
+import { BannerRegistro } from '../componentes/BannerRegistro'
 import { Buscador } from '../componentes/Buscador'
 import { HeroInicio } from '../componentes/HeroInicio'
+import { PasosViaje } from '../componentes/PasosViaje'
+import { PieInicio } from '../componentes/PieInicio'
+import { PreguntasFrecuentes } from '../componentes/PreguntasFrecuentes'
 import { RutasFrecuentes } from '../componentes/RutasFrecuentes'
+import { ViajaTranquilo } from '../componentes/ViajaTranquilo'
 import { useBusquedaUrl } from '../hooks/useBusquedaUrl'
 
 export function Inicio() {
@@ -15,15 +19,28 @@ export function Inicio() {
   return (
     <>
       <HeroInicio />
-      <Contenedor className="relative -mt-[75px] pb-16">
+      <Contenedor className="relative -mt-[132px] pb-20">
         <Buscador inicial={inicial} />
-        <div className="mt-12">
-          <RutasFrecuentes />
-        </div>
-        <div className="mt-9">
-          <Beneficios />
+        {/* Aparición escalonada (solo opacidad) de las secciones; el buscador queda fuera. */}
+        <div className="escalonado">
+          <div className="mt-12">
+            <RutasFrecuentes />
+          </div>
+          <div className="mt-16">
+            <PasosViaje />
+          </div>
+          <div className="mt-16">
+            <ViajaTranquilo />
+          </div>
+          <div className="mt-20">
+            <PreguntasFrecuentes />
+          </div>
+          <div className="mt-20">
+            <BannerRegistro />
+          </div>
         </div>
       </Contenedor>
+      <PieInicio />
     </>
   )
 }

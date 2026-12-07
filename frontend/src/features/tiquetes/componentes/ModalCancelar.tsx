@@ -4,6 +4,7 @@ import { Aviso } from '@/components/Aviso'
 import { Boton } from '@/components/Boton'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
+import { emitirToast } from '@/lib/toasts'
 import type { Compra } from '@/types'
 import { formatearAnticipacion } from '../anticipacion'
 import { useCancelarCompra, useCotizacionReembolso } from '../hooks/useTiquetes'
@@ -36,6 +37,7 @@ export function ModalCancelar({ compra, abierto, onCerrar, onCancelada }: ModalC
     cancelar.mutate(undefined, {
       onSuccess: (cancelada) => {
         cancelar.reset()
+        emitirToast('Tiquete cancelado.')
         onCancelada(cancelada)
       },
       onSettled: () => {
