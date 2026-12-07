@@ -1,11 +1,13 @@
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useNavigate } from 'react-router'
+import { Navigate, useNavigate } from 'react-router'
+import { tienePagoPendienteParaReserva } from '@/api/compra'
 import { BotonEnlace } from '@/components/BotonEnlace'
 import { Contenedor } from '@/components/Contenedor'
 import { TarjetaEstado } from '@/components/TarjetaEstado'
 import { dayjs, enBogota } from '@/lib/fechas'
 import { useCompraStore } from '@/store/compraStore'
+import { useSesionStore } from '@/store/sesionStore'
 import { urlResultados } from '@/features/viajes/hooks/useBusquedaUrl'
 import type { ViajeResumen } from '@/types'
 import { ModalReservaExpirada } from './ModalReservaExpirada'
@@ -19,6 +21,7 @@ import { useReserva } from '../hooks/useReserva'
 /** Paso 1 y 2 de la compra: mapa de sillas, pasajeros y resumen con el contador. */
 export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
   const navigate = useNavigate()
+  const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
   const reservaGuardada = useCompraStore((s) => s.reserva)
   const pasajerosGuardados = useCompraStore((s) => s.pasajeros)
   const guardarPasajeros = useCompraStore((s) => s.guardarPasajeros)
@@ -45,6 +48,14 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
 
   const r = useReserva(viaje.id, sincronizarPasajeros)
   const yaSalio = enBogota(viaje.salida).isBefore(dayjs())
+
+  // Redirige únicamente si el pago pendiente guardado corresponde al viajeId/compraId activo actual de esta sesión.
+  const bloqueoPagoPendiente =
+    !r.vencida &&
+    Boolean(r.reserva && tienePagoPendienteParaReserva(r.reserva.id, viaje.id, usuarioId))
+  if (bloqueoPagoPendiente) {
+    return <Navigate to="/pago/respuesta" replace />
+  }
 
   const volver = async () => {
     await r.abandonar()

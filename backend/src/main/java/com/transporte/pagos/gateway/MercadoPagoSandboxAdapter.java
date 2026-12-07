@@ -235,14 +235,15 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
                     .put("currency_id", "COP")
                     .put("unit_price", monto);
 
-            body.putObject("payer")
-                    .put("email", resolverCorreoPagador(s.correo()));
-
             ObjectNode paymentMethods = body.putObject("payment_methods");
             ArrayNode excluidos = paymentMethods.putArray("excluded_payment_types");
             excluidos.addObject().put("id", "credit_card");
             excluidos.addObject().put("id", "debit_card");
             excluidos.addObject().put("id", "ticket");
+            excluidos.addObject().put("id", "prepaid_card");
+            excluidos.addObject().put("id", "atm");
+            ArrayNode metodosExcluidos = paymentMethods.putArray("excluded_payment_methods");
+            metodosExcluidos.addObject().put("id", "boton_bancolombia");
             paymentMethods.put("default_payment_method_id", "pse");
 
             body.put("external_reference", externalRef);

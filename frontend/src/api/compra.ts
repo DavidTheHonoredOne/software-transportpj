@@ -1,7 +1,14 @@
 import { api } from './client'
 import type { Compra, Pago, PagoSolicitud, Reserva } from '@/types'
 
-export const CLAVE_PAGO_PSE_PENDIENTE = 'kamino.pagoPsePendiente'
+export {
+  CLAVE_PAGO_PSE_PENDIENTE,
+  guardarContextoPagoPendiente,
+  leerContextoPagoPendiente,
+  limpiarContextoPagoPendiente,
+  tienePagoPendienteParaReserva,
+  type ContextoPagoPsePendiente,
+} from '@/lib/pagoPendienteStorage'
 
 export const compraApi = {
   reservar: (viajeId: string, sillas: number[]) =>

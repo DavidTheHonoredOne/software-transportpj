@@ -8,6 +8,12 @@ import com.transporte.logistica.domain.Silla;
 import com.transporte.logistica.domain.Viaje;
 import com.transporte.logistica.repository.SillaRepository;
 import com.transporte.logistica.repository.ViajeRepository;
+import com.transporte.pagos.domain.EstadoPago;
+import com.transporte.pagos.domain.TipoPago;
+import com.transporte.pagos.repository.PagoRepository;
+import com.transporte.pagos.service.SincronizadorPagoPendienteService;
+import com.transporte.pagos.service.SincronizadorPagoPendienteService.EstadoSincronizacion;
+import com.transporte.pagos.service.SincronizadorPagoPendienteService.ResultadoSincronizacion;
 import com.transporte.reservas.domain.Compra;
 import com.transporte.reservas.domain.EstadoCompra;
 import com.transporte.reservas.domain.EstadoTiquete;
@@ -20,6 +26,8 @@ import com.transporte.reservas.repository.TiqueteRepository;
 import com.transporte.usuarios.domain.Usuario;
 import com.transporte.usuarios.repository.UsuarioRepository;
 import com.transporte.usuarios.security.UsuarioAutenticado;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -46,8 +54,13 @@ public class ReservaService {
     private final SillaRepository sillaRepository;
     private final ViajeRepository viajeRepository;
     private final UsuarioRepository usuarioRepository;
+    private final PagoRepository pagoRepository;
     private final ExpiracionReservasService expiracionReservasService;
+    private final SincronizadorPagoPendienteService sincronizadorPagoPendiente;
     private final int reservaMinutos;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public ReservaService(
             CompraRepository compraRepository,
@@ -55,7 +68,9 @@ public class ReservaService {
             SillaRepository sillaRepository,
             ViajeRepository viajeRepository,
             UsuarioRepository usuarioRepository,
+            PagoRepository pagoRepository,
             ExpiracionReservasService expiracionReservasService,
+            SincronizadorPagoPendienteService sincronizadorPagoPendiente,
             @Value("${app.reserva.minutos:10}") int reservaMinutos
     ) {
         this.compraRepository = compraRepository;
@@ -63,7 +78,9 @@ public class ReservaService {
         this.sillaRepository = sillaRepository;
         this.viajeRepository = viajeRepository;
         this.usuarioRepository = usuarioRepository;
+        this.pagoRepository = pagoRepository;
         this.expiracionReservasService = expiracionReservasService;
+        this.sincronizadorPagoPendiente = sincronizadorPagoPendiente;
         this.reservaMinutos = reservaMinutos;
     }
 
@@ -155,8 +172,16 @@ public class ReservaService {
         Integer idCompra = parsearId(idTexto, "La reserva no existe.");
         expiracionReservasService.liberarReservasExpiradas();
 
+        ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
+                idCompra, auth.idUsuario(), null);
+        if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
+            throw conflictoPagoPendiente();
+        }
+
         Compra compra = compraRepository.findByIdForUpdate(idCompra)
                 .orElseThrow(() -> ApiException.notFound("La reserva no existe."));
+        entityManager.refresh(compra);
+
         if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
             throw ApiException.forbidden("Esta reserva es de otra cuenta.");
         }
@@ -166,6 +191,9 @@ public class ReservaService {
         }
         if (compra.getEstado() != EstadoCompra.PENDIENTE) {
             throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
+        }
+        if (tienePagoPendiente(idCompra)) {
+            throw conflictoPagoPendiente();
         }
 
         Integer idViaje = compra.getViaje().getIdViaje();
@@ -314,15 +342,29 @@ public class ReservaService {
 
         expiracionReservasService.liberarReservasExpiradas();
 
+        ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
+                idCompra, auth.idUsuario(), null);
+        if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
+            throw conflictoPagoPendiente();
+        }
+        if (sync.estado() == EstadoSincronizacion.RESUELTO_APROBADO) {
+            throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
+        }
+
         Compra compra = compraRepository.findByIdForUpdate(idCompra).orElse(null);
         if (compra == null) {
             return;
         }
+        entityManager.refresh(compra);
+
         if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
             throw ApiException.forbidden("Esta reserva es de otra cuenta.");
         }
         if (compra.getEstado() != EstadoCompra.PENDIENTE) {
             return;
+        }
+        if (tienePagoPendiente(idCompra)) {
+            throw conflictoPagoPendiente();
         }
 
         liberarCompraPendiente(compra);
@@ -335,17 +377,46 @@ public class ReservaService {
         if (activas.isEmpty()) {
             return;
         }
+        for (Compra c : activas) {
+            ResultadoSincronizacion sync = sincronizadorPagoPendiente.sincronizarCompra(
+                    c.getIdCompra(), idUsuario, null);
+            if (sync.estado() == EstadoSincronizacion.SIGUE_PENDIENTE) {
+                throw conflictoPagoPendiente();
+            }
+            if (sync.estado() == EstadoSincronizacion.RESUELTO_APROBADO) {
+                throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
+            }
+        }
+
         Set<Integer> viajesAfectados = new LinkedHashSet<>();
         for (Compra c : activas) {
             Compra bloqueada = compraRepository.findByIdForUpdate(c.getIdCompra()).orElse(null);
-            if (bloqueada != null && bloqueada.getEstado() == EstadoCompra.PENDIENTE) {
-                liberarCompraPendiente(bloqueada);
-                viajesAfectados.add(bloqueada.getViaje().getIdViaje());
+            if (bloqueada != null) {
+                entityManager.refresh(bloqueada);
+                if (bloqueada.getEstado() == EstadoCompra.PENDIENTE) {
+                    if (tienePagoPendiente(bloqueada.getIdCompra())) {
+                        throw conflictoPagoPendiente();
+                    }
+                    liberarCompraPendiente(bloqueada);
+                    viajesAfectados.add(bloqueada.getViaje().getIdViaje());
+                }
             }
         }
         for (Integer idViaje : viajesAfectados) {
             expiracionReservasService.sincronizarSillasLibres(idViaje);
         }
+    }
+
+    private boolean tienePagoPendiente(Integer idCompra) {
+        return pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).isPresent();
+    }
+
+    private static ApiException conflictoPagoPendiente() {
+        return ApiException.conflict(
+                "PAGO_PENDIENTE",
+                "Tienes un pago en proceso para esta reserva. Espera la confirmación antes de cambiar tus sillas."
+        );
     }
 
     private void liberarCompraPendiente(Compra compra) {

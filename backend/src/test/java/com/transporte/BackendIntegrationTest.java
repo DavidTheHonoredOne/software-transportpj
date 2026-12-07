@@ -454,7 +454,7 @@ class BackendIntegrationTest {
                                         "documento", "1090009999"
                                 )),
                                 "metodo", "pse",
-                                "pse", Map.of("banco", "Bancolombia", "tipoPersona", "natural")
+                                "pse", Map.of("banco", "Banco de pruebas (rechaza)", "tipoPersona", "natural")
                         ))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.estado").value("pendiente"))
@@ -466,7 +466,17 @@ class BackendIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(pagoPseId));
 
-        // Liberar reserva PSE para limpiar silla 3
+        // Mientras el pago PSE sigue PENDIENTE no se permite liberar la reserva
+        mockMvc.perform(delete("/reservas/{id}", reservaPseId)
+                        .header("Authorization", "Bearer " + tokenOtro))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("PAGO_PENDIENTE"));
+
+        // Una vez el banco resuelve a RECHAZADO, liberar reserva sincroniza el rechazo y libera silla 3
+        Pago pagoPseEntity = pagoRepository.findById(Integer.valueOf(pagoPseId)).orElseThrow();
+        pagoPseEntity.setFechaHora(FechaColombia.ahora().minusSeconds(10));
+        pagoRepository.saveAndFlush(pagoPseEntity);
+
         mockMvc.perform(delete("/reservas/{id}", reservaPseId)
                         .header("Authorization", "Bearer " + tokenOtro))
                 .andExpect(status().isNoContent());

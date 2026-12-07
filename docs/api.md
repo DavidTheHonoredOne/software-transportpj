@@ -158,7 +158,8 @@ pasarela y aquí solo viaja su token. El mock recibe los datos para poder simula
     pasajeros: { silla: number, nombre: string, documento: string }[], // uno por cada silla
     metodo: 'tarjeta' | 'pse',
     tarjeta?: { numero: string, nombre: string, vence: 'MM/AA', cvv: string, cuotas: number },
-    pse?: { banco: string, tipoPersona: 'natural' | 'juridica' } }
+    pse?: { banco?: string, tipoPersona?: 'natural' | 'juridica' } // opcional: en pasarela externa el banco se elige al redirigir
+  }
   ```
 - **Devuelve 201:** `Pago` = `{ id: string, estado: 'aprobado' | 'rechazado' | 'pendiente', compraId?: string, mensaje?: string, redirectUrl?: string }`
   - `aprobado`: trae `compraId`. La reserva pasa a `pagada`.

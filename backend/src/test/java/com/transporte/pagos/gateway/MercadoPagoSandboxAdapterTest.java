@@ -248,7 +248,7 @@ class MercadoPagoSandboxAdapterTest {
 
         SolicitudCobroPasarela sol = new SolicitudCobroPasarela(
                 77, MetodoPago.PSE, new BigDecimal("80000"),
-                null, "Bancolombia", "natural",
+                null, null, null,
                 "cliente@kamino.test", "Ana Gómez", "1090123456",
                 null, null, null, null
         );
@@ -267,11 +267,20 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(pref.path("items").path(0).path("quantity").asInt()).isEqualTo(1);
         assertThat(pref.path("items").path(0).path("currency_id").asText()).isEqualTo("COP");
         assertThat(pref.path("items").path(0).path("unit_price").asLong()).isEqualTo(80000L);
-        assertThat(pref.path("payer").path("email").asText()).isEqualTo(SANDBOX_EMAIL);
+        assertThat(pref.has("payer")).isFalse();
         assertThat(pref.path("external_reference").asText()).isEqualTo(res.referencia());
         assertThat(pref.path("statement_descriptor").asText()).isEqualTo("KAMINO");
         assertThat(pref.path("payment_methods").path("default_payment_method_id").asText()).isEqualTo("pse");
-        assertThat(pref.path("payment_methods").path("excluded_payment_types")).hasSize(3);
+        List<String> tiposExcluidos = new ArrayList<>();
+        pref.path("payment_methods").path("excluded_payment_types")
+                .forEach(n -> tiposExcluidos.add(n.path("id").asText()));
+        assertThat(tiposExcluidos)
+                .containsExactlyInAnyOrder("credit_card", "debit_card", "ticket", "prepaid_card", "atm")
+                .doesNotContain("account_money", "bank_transfer");
+        List<String> metodosExcluidos = new ArrayList<>();
+        pref.path("payment_methods").path("excluded_payment_methods")
+                .forEach(n -> metodosExcluidos.add(n.path("id").asText()));
+        assertThat(metodosExcluidos).containsExactly("boton_bancolombia");
         assertThat(pref.path("back_urls").path("success").asText()).isEqualTo("http://localhost:5173/pago/respuesta");
         assertThat(pref.path("back_urls").path("failure").asText()).isEqualTo("http://localhost:5173/pago/respuesta");
         assertThat(pref.path("back_urls").path("pending").asText()).isEqualTo("http://localhost:5173/pago/respuesta");

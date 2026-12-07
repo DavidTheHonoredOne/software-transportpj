@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { CLAVE_PAGO_PSE_PENDIENTE, compraApi } from '@/api/compra'
+import {
+  compraApi,
+  guardarContextoPagoPendiente,
+  leerContextoPagoPendiente,
+  limpiarContextoPagoPendiente,
+  tienePagoPendienteParaReserva,
+} from '@/api/compra'
 import { leerErrorApi } from '@/api/client'
 import { Aviso } from '@/components/Aviso'
+import { BotonEnlace } from '@/components/BotonEnlace'
 import { Contenedor } from '@/components/Contenedor'
 import { EnlaceVolver } from '@/components/EnlaceVolver'
 import { Icono } from '@/components/Icono'
 import { useCompraStore } from '@/store/compraStore'
+import { useSesionStore } from '@/store/sesionStore'
 import type { MetodoPago, Pasajero, PagoSolicitud, Reserva, ViajeResumen } from '@/types'
 import { useSegundosRestantes } from '../hooks/useSegundosRestantes'
 import { FormularioPse, ID_FORM_PSE } from './FormularioPse'
@@ -28,35 +36,70 @@ interface CompraPagoProps {
 export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
   const navigate = useNavigate()
   const limpiar = useCompraStore((s) => s.limpiar)
+  const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
   const [metodo, setMetodo] = useState<MetodoPago>('tarjeta')
   const [pagoPendienteId, setPagoPendienteId] = useState<string | null>(null)
+  const [contextoPendiente, setContextoPendiente] = useState(() => leerContextoPagoPendiente())
   const enviandoRef = useRef(false)
   const segundos = useSegundosRestantes(reserva.expiraEn) ?? 0
 
-  const irAConfirmacion = (compraId: string) => navigate(`/compra/confirmacion/${compraId}`, { replace: true })
+  useEffect(() => {
+    const sincronizar = () => setContextoPendiente(leerContextoPagoPendiente())
+    window.addEventListener('focus', sincronizar)
+    window.addEventListener('storage', sincronizar)
+    return () => {
+      window.removeEventListener('focus', sincronizar)
+      window.removeEventListener('storage', sincronizar)
+    }
+  }, [])
+
+  const irAConfirmacion = (compraId: string) => {
+    limpiarContextoPagoPendiente()
+    navigate(`/compra/confirmacion/${compraId}`, { replace: true })
+  }
 
   const mutacion = useMutation({
     mutationFn: (solicitud: PagoSolicitud) => compraApi.pagar(solicitud),
     onSuccess: (pago) => {
-      if (pago.estado === 'aprobado' && pago.compraId) irAConfirmacion(pago.compraId)
+      if (pago.estado === 'aprobado' && pago.compraId) {
+        irAConfirmacion(pago.compraId)
+        return
+      }
       if (pago.estado === 'pendiente') {
         if (pago.redirectUrl) {
-          sessionStorage.setItem(
-            CLAVE_PAGO_PSE_PENDIENTE,
-            JSON.stringify({ pagoId: pago.id, viajeId: viaje.id }),
-          )
-          window.location.assign(pago.redirectUrl)
+          const compraId = pago.compraId ?? reserva.id
+          const contexto = {
+            pagoId: pago.id,
+            compraId,
+            viajeId: viaje.id,
+            redirectUrl: pago.redirectUrl,
+            usuarioId,
+          }
+          guardarContextoPagoPendiente(contexto)
+          setContextoPendiente(contexto)
+          // Se omite 'noopener' en features porque la especificación HTML fuerza retorno null aun si abrió;
+          // anulamos opener inmediatamente después para conservar la protección contra tabnapping.
+          const nuevaVentana = window.open(pago.redirectUrl, '_blank')
+          if (!nuevaVentana) {
+            window.location.assign(pago.redirectUrl)
+            return
+          }
+          nuevaVentana.opener = null
+          navigate('/pago/respuesta')
           return
         }
         setPagoPendienteId(pago.id)
       }
+    },
+    onError: () => {
+      setContextoPendiente(leerContextoPagoPendiente())
     },
     onSettled: () => {
       enviandoRef.current = false
     },
   })
 
-  // PSE: consultar a la pasarela hasta que el pago deje de estar pendiente.
+  // PSE simulado (sin redirectUrl): consultar a la pasarela hasta que el pago deje de estar pendiente.
   const consulta = useQuery({
     queryKey: ['pagos', pagoPendienteId],
     queryFn: () => compraApi.obtenerPago(pagoPendienteId!),
@@ -66,6 +109,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
   const pagoConsultado = consulta.data
   useEffect(() => {
     if (pagoConsultado?.estado === 'aprobado' && pagoConsultado.compraId) {
+      limpiarContextoPagoPendiente()
       navigate(`/compra/confirmacion/${pagoConsultado.compraId}`, { replace: true })
     }
   }, [pagoConsultado, navigate])
@@ -75,6 +119,12 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
   const vista = pago?.estado === 'pendiente' ? 'pendiente' : pago?.estado === 'rechazado' ? 'rechazado' : 'formulario'
   const vencida =
     errorPago?.codigo === 'RESERVA_EXPIRADA' || (segundos === 0 && vista !== 'pendiente' && pago?.estado !== 'aprobado')
+
+  const hayPagoPendienteCompra =
+    !vencida && tienePagoPendienteParaReserva(reserva.id, viaje.id, usuarioId)
+  const contextoEsDeEstaSesion =
+    Boolean(contextoPendiente.pagoId) &&
+    (!contextoPendiente.usuarioId || (usuarioId !== null && contextoPendiente.usuarioId === usuarioId))
 
   const volverAlFormulario = (otroMetodo: boolean) => {
     enviandoRef.current = false
@@ -93,7 +143,9 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
 
   return (
     <Contenedor className="py-7">
-      <EnlaceVolver a={`/compra/${viaje.id}`}>Volver a pasajeros</EnlaceVolver>
+      {!hayPagoPendienteCompra && vista !== 'pendiente' && (
+        <EnlaceVolver a={`/compra/${viaje.id}`}>Volver a pasajeros</EnlaceVolver>
+      )}
       <div className="mt-4 grid items-start gap-7 lg:grid-cols-[1fr_322px]">
         <section className="rounded-tarjeta border border-borde bg-white p-7" aria-labelledby="titulo-pago">
           <h1 id="titulo-pago" className={`text-[28px] font-bold ${vista === 'formulario' ? '' : 'sr-only'}`}>
@@ -115,10 +167,29 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
             <div className="mt-5">
               <SelectorMetodoPago metodo={metodo} onCambiar={setMetodo} />
             </div>
-            {errorPago && errorPago.codigo !== 'RESERVA_EXPIRADA' && (
+            {errorPago && errorPago.codigo !== 'RESERVA_EXPIRADA' ? (
               <Aviso className="mt-5" titulo="No pudimos enviar el pago">
-                {errorPago.mensaje}
+                <p>{errorPago.mensaje}</p>
+                {errorPago.codigo === 'PAGO_PENDIENTE' && contextoEsDeEstaSesion && (
+                  <div className="mt-3">
+                    <BotonEnlace to="/pago/respuesta" tamano="sm">
+                      Verificar estado de mi pago
+                    </BotonEnlace>
+                  </div>
+                )}
               </Aviso>
+            ) : (
+              hayPagoPendienteCompra &&
+              contextoEsDeEstaSesion && (
+                <Aviso className="mt-5" tono="info" titulo="Tienes un pago en proceso">
+                  <p>Abstente de cambiar tus sillas mientras confirmamos la respuesta de tu banco.</p>
+                  <div className="mt-3">
+                    <BotonEnlace to="/pago/respuesta" tamano="sm">
+                      Verificar estado de mi pago
+                    </BotonEnlace>
+                  </div>
+                </Aviso>
+              )
             )}
             <div className="mt-6" hidden={metodo !== 'tarjeta'}>
               <FormularioTarjeta
@@ -128,7 +199,9 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
               />
             </div>
             <div className="mt-6" hidden={metodo !== 'pse'}>
-              <FormularioPse onPagar={(p) => enviarPago({ ...base, metodo: 'pse', pse: p })} />
+              <FormularioPse
+                onPagar={(p) => enviarPago(p ? { ...base, metodo: 'pse', pse: p } : { ...base, metodo: 'pse' })}
+              />
             </div>
             <p className="mt-6 flex items-center gap-2 border-t border-borde pt-5 text-sm text-gris">
               <Icono nombre="candado" tamano={18} className="shrink-0 text-verde" />
@@ -151,6 +224,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
         abierto={vencida}
         sillas={reserva.sillas}
         onElegirDeNuevo={() => {
+          limpiarContextoPagoPendiente()
           limpiar()
           navigate(`/compra/${viaje.id}`, { replace: true })
         }}
