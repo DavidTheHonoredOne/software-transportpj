@@ -44,7 +44,7 @@ spring:
           writetimeout: 5000
 
 server:
-  port: ${SERVER_PORT:8000}
+  port: ${PORT:8000}
   servlet:
     context-path: /api
 
@@ -69,4 +69,4 @@ app:
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:${APP_FRONTEND_URL:http://localhost:5173}}

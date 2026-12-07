@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -33,20 +34,23 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final IdempotencyFilter idempotencyFilter;
     private final ObjectMapper objectMapper;
-    private final List<String> allowedOrigins;
+    private final List<String> allowedOriginPatterns;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
             IdempotencyFilter idempotencyFilter,
             ObjectMapper objectMapper,
-            @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOriginsCsv
+            @Value("${app.cors.allowed-origins:}") String allowedOriginsCsv,
+            @Value("${app.frontend-url:http://localhost:5173}") String frontendUrlCsv
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.idempotencyFilter = idempotencyFilter;
         this.objectMapper = objectMapper;
-        this.allowedOrigins = Arrays.stream(allowedOriginsCsv.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
+        this.allowedOriginPatterns = Stream.concat(
+                        parsearOrigenes(allowedOriginsCsv),
+                        parsearOrigenes(frontendUrlCsv)
+                )
+                .distinct()
                 .toList();
     }
 
@@ -90,7 +94,7 @@ public class SecurityConfig {
                                 "/auth/recuperar",
                                 "/auth/restablecer"
                         ).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/ciudades", "/rutas", "/viajes/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/health", "/ciudades", "/rutas", "/viajes/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
@@ -103,14 +107,32 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(allowedOrigins);
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        config.setAllowedOriginPatterns(allowedOriginPatterns);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", IdempotencyFilter.HEADER_KEY));
         config.setExposedHeaders(List.of("Authorization", IdempotencyFilter.HEADER_REPLAYED));
         config.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return source;
+    }
+
+    private static Stream<String> parsearOrigenes(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Stream.empty();
+        }
+        return Arrays.stream(csv.split(","))
+                .map(String::trim)
+                .map(SecurityConfig::quitarBarrasFinales)
+                .filter(s -> !s.isEmpty());
+    }
+
+    private static String quitarBarrasFinales(String origen) {
+        int fin = origen.length();
+        while (fin > 0 && origen.charAt(fin - 1) == '/') {
+            fin--;
+        }
+        return origen.substring(0, fin);
     }
 
     private void escribirError(HttpServletResponse response, int status, String codigo, String mensaje)
