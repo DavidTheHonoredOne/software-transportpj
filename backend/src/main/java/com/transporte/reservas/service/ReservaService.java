@@ -156,8 +156,10 @@ public class ReservaService {
         expiracionReservasService.liberarReservasExpiradas();
 
         Compra compra = compraRepository.findByIdForUpdate(idCompra)
-                .filter(c -> c.getUsuario().getIdUsuario().equals(auth.idUsuario()))
                 .orElseThrow(() -> ApiException.notFound("La reserva no existe."));
+        if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
+            throw ApiException.forbidden("Esta reserva es de otra cuenta.");
+        }
 
         if (compra.getEstado() == EstadoCompra.EXPIRADA) {
             throw ApiException.gone("RESERVA_EXPIRADA", "Se acabó el tiempo de la reserva y liberamos tus sillas.");
@@ -276,8 +278,10 @@ public class ReservaService {
         expiracionReservasService.liberarReservasExpiradas();
 
         Compra compra = compraRepository.findById(idCompra)
-                .filter(c -> c.getUsuario().getIdUsuario().equals(auth.idUsuario()))
                 .orElseThrow(() -> ApiException.notFound("La reserva no existe."));
+        if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
+            throw ApiException.forbidden("Esta reserva es de otra cuenta.");
+        }
 
         if (compra.getEstado() == EstadoCompra.EXPIRADA) {
             throw ApiException.gone("RESERVA_EXPIRADA", "Se acabó el tiempo de la reserva y liberamos tus sillas.");
@@ -311,9 +315,13 @@ public class ReservaService {
         expiracionReservasService.liberarReservasExpiradas();
 
         Compra compra = compraRepository.findByIdForUpdate(idCompra).orElse(null);
-        if (compra == null
-                || !compra.getUsuario().getIdUsuario().equals(auth.idUsuario())
-                || compra.getEstado() != EstadoCompra.PENDIENTE) {
+        if (compra == null) {
+            return;
+        }
+        if (!compra.getUsuario().getIdUsuario().equals(auth.idUsuario())) {
+            throw ApiException.forbidden("Esta reserva es de otra cuenta.");
+        }
+        if (compra.getEstado() != EstadoCompra.PENDIENTE) {
             return;
         }
 

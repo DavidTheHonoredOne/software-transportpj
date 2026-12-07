@@ -1,21 +1,29 @@
 package com.transporte.common;
 
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -34,6 +42,36 @@ public class GlobalExceptionHandler {
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
             detalles.putIfAbsent(fieldError.getField(), fieldError.getDefaultMessage());
         }
+        for (ObjectError objectError : ex.getBindingResult().getGlobalErrors()) {
+            detalles.putIfAbsent(objectError.getObjectName(), objectError.getDefaultMessage());
+        }
+        return ResponseEntity.badRequest()
+                .body(ErrorResponse.of("DATOS_INVALIDOS", "Revisa los datos enviados.", detalles));
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex) {
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
+            String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "campo";
+            int ultimoPunto = path.lastIndexOf('.');
+            String campo = ultimoPunto >= 0 ? path.substring(ultimoPunto + 1) : path;
+            detalles.putIfAbsent(campo, violation.getMessage());
+        }
+        return ResponseEntity.badRequest()
+                .body(ErrorResponse.of("DATOS_INVALIDOS", "Revisa los datos enviados.", detalles));
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleMethodValidation(HandlerMethodValidationException ex) {
+        Map<String, Object> detalles = new LinkedHashMap<>();
+        ex.getParameterValidationResults().forEach(result -> {
+            String nombre = result.getMethodParameter().getParameterName();
+            String clave = nombre != null ? nombre : "parametro";
+            result.getResolvableErrors().forEach(err ->
+                    detalles.putIfAbsent(clave, err.getDefaultMessage() != null ? err.getDefaultMessage() : "Valor inválido.")
+            );
+        });
         return ResponseEntity.badRequest()
                 .body(ErrorResponse.of("DATOS_INVALIDOS", "Revisa los datos enviados.", detalles));
     }
@@ -41,11 +79,24 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
         HttpMessageNotReadableException.class,
         MethodArgumentTypeMismatchException.class,
-        MissingServletRequestParameterException.class
+        MissingServletRequestParameterException.class,
+        HttpMediaTypeNotSupportedException.class
     })
     public ResponseEntity<ErrorResponse> handleBadRequest(Exception ex) {
         return ResponseEntity.badRequest()
                 .body(ErrorResponse.of("DATOS_INVALIDOS", "La solicitud tiene parámetros inválidos o incompletos."));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorResponse.of("NO_ENCONTRADO", "El recurso solicitado no existe."));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ErrorResponse.of("METODO_NO_PERMITIDO", "El método HTTP no está permitido para esta ruta."));
     }
 
     @ExceptionHandler(AuthenticationException.class)
@@ -58,6 +109,16 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(ErrorResponse.of("SIN_PERMISO", "No tienes permiso para realizar esta acción."));
+    }
+
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handlePessimisticLockingFailure(PessimisticLockingFailureException ex) {
+        log.warn("Conflicto de concurrencia al adquirir bloqueo pesimista: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ErrorResponse.of(
+                        "CONFLICTO_CONCURRENCIA",
+                        "La operación está en conflicto con otra solicitud simultánea. Intenta nuevamente."
+                ));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

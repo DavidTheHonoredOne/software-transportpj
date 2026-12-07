@@ -5,7 +5,11 @@ export const esquemaPasajeros = z.object({
   pasajeros: z.array(
     z.object({
       silla: z.number(),
-      nombre: z.string().trim().min(3, { error: 'Escribe el nombre completo.' }),
+      nombre: z
+        .string()
+        .trim()
+        .min(3, { error: 'Escribe el nombre completo.' })
+        .max(150, { error: 'Máximo 150 caracteres.' }),
       documento: z
         .string()
         .trim()
@@ -21,7 +25,11 @@ export const esquemaTarjeta = z.object({
   numero: z
     .string()
     .refine((v) => /^\d{13,19}$/.test(soloDigitos(v)), { error: 'Escribe los 13 a 19 dígitos de la tarjeta.' }),
-  nombre: z.string().trim().min(3, { error: 'Escribe el nombre como aparece en la tarjeta.' }),
+  nombre: z
+    .string()
+    .trim()
+    .min(3, { error: 'Escribe el nombre como aparece en la tarjeta.' })
+    .max(100, { error: 'Máximo 100 caracteres.' }),
   vence: z
     .string()
     .regex(/^(0[1-9]|1[0-2])\/\d{2}$/, { error: 'Usa el formato MM/AA.' })
