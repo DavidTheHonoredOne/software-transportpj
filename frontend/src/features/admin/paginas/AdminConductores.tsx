@@ -17,8 +17,10 @@ import { FormularioConductor } from '../componentes/FormularioConductor'
 import { InsigniaEstado } from '../componentes/InsigniaEstado'
 import { MenuAcciones, type AccionMenu } from '../componentes/MenuAcciones'
 import { ModalConfirmar } from '../componentes/ModalConfirmar'
+import { ModalErrorEstado } from '../componentes/ModalErrorEstado'
 import { PanelLateral } from '../componentes/PanelLateral'
 import { TarjetasResumen, type DatoResumen } from '../componentes/TarjetasResumen'
+import { errorEstadoConductor, type ContenidoErrorEstado } from '../errorEstado'
 import { useCambiarEstadoConductor, useConductoresAdmin, useEliminarConductor } from '../hooks/useAdmin'
 
 type Filtro = 'todos' | 'activos' | 'inactivos'
@@ -44,7 +46,10 @@ export function AdminConductores() {
   const [guardando, setGuardando] = useState(false)
   const [aEliminar, setAEliminar] = useState<Conductor | null>(null)
   const [errorEliminar, setErrorEliminar] = useState<string | null>(null)
-  const [errorAccion, setErrorAccion] = useState<string | null>(null)
+  // Por qué el servidor rechazó un cambio de estado (409 u otro error): se explica en un modal.
+  const [errorEstado, setErrorEstado] = useState<ContenidoErrorEstado | null>(null)
+  // Conductores con un cambio de estado en curso: su botón de acciones queda deshabilitado.
+  const [procesando, setProcesando] = useState<ReadonlySet<string>>(() => new Set())
 
   const conductores = useMemo(() => conductoresQuery.data ?? [], [conductoresQuery.data])
   const cuenta = (f: (c: Conductor) => boolean) => conductores.filter(f).length
@@ -74,15 +79,23 @@ export function AdminConductores() {
 
   const nombre = (c: Conductor) => `${c.nombres} ${c.apellidos}`
 
-  const ponerEstado = (c: Conductor, estado: 'disponible' | 'inactivo') => {
-    setErrorAccion(null)
-    cambiarEstado.mutate(
-      { id: c.id, estado },
-      {
-        onSuccess: () => emitirToast(estado === 'inactivo' ? 'Conductor desactivado.' : 'Conductor reactivado.'),
-        onError: (e) => setErrorAccion(`${nombre(c)}: ${leerErrorApi(e).mensaje}`),
-      },
-    )
+  // El estado en pantalla solo cambia cuando el servidor responde 200 (se recarga la lista);
+  // con un error (p. ej. 409) se explica en un modal y el conductor queda como estaba.
+  const ponerEstado = async (c: Conductor, estado: 'disponible' | 'inactivo') => {
+    if (procesando.has(c.id)) return
+    setProcesando((s) => new Set(s).add(c.id))
+    try {
+      await cambiarEstado.mutateAsync({ id: c.id, estado })
+      emitirToast(estado === 'inactivo' ? 'Conductor desactivado.' : 'Conductor reactivado.')
+    } catch (e) {
+      setErrorEstado(errorEstadoConductor(leerErrorApi(e), nombre(c)))
+    } finally {
+      setProcesando((s) => {
+        const otro = new Set(s)
+        otro.delete(c.id)
+        return otro
+      })
+    }
   }
 
   const confirmarEliminar = () => {
@@ -103,8 +116,8 @@ export function AdminConductores() {
     if (capacidadesAdmin.estadoConductor) {
       acciones.push(
         c.estado === 'inactivo'
-          ? { texto: 'Reactivar', icono: 'check', onElegir: () => ponerEstado(c, 'disponible') }
-          : { texto: 'Desactivar', icono: 'x', onElegir: () => ponerEstado(c, 'inactivo') },
+          ? { texto: 'Reactivar', icono: 'check', onElegir: () => void ponerEstado(c, 'disponible') }
+          : { texto: 'Desactivar', icono: 'x', onElegir: () => void ponerEstado(c, 'inactivo') },
       )
     }
     if (capacidadesAdmin.eliminarConductor) {
@@ -145,12 +158,6 @@ export function AdminConductores() {
       <div className="mt-6">
         <TarjetasResumen datos={tarjetas} />
       </div>
-
-      {errorAccion && (
-        <Aviso className="mt-5" titulo="No se pudo cambiar el estado">
-          {errorAccion}
-        </Aviso>
-      )}
 
       <section className="mt-5 rounded-tarjeta border border-borde bg-white" aria-busy={conductoresQuery.isPending}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde p-4">
@@ -236,7 +243,11 @@ export function AdminConductores() {
                       </td>
                       {mostrarAcciones && (
                         <td className="px-5 py-3.5 text-right">
-                          <MenuAcciones etiqueta={`Acciones de ${nombre(c)}`} acciones={accionesDe(c)} />
+                          <MenuAcciones
+                            etiqueta={`Acciones de ${nombre(c)}`}
+                            acciones={accionesDe(c)}
+                            ocupado={procesando.has(c.id)}
+                          />
                         </td>
                       )}
                     </tr>
@@ -268,6 +279,8 @@ export function AdminConductores() {
           onCerrar={() => setPanel(null)}
         />
       </PanelLateral>
+
+      <ModalErrorEstado contenido={errorEstado} onCerrar={() => setErrorEstado(null)} />
 
       <ModalConfirmar
         abierto={aEliminar !== null}

@@ -13,6 +13,8 @@ interface MenuAccionesProps {
   /** Nombre accesible del botón "⋯", p. ej. "Acciones del bus N.º 214" */
   etiqueta: string
   acciones: AccionMenu[]
+  /** Mientras se procesa una acción de la fila: el botón queda deshabilitado y el menú no abre */
+  ocupado?: boolean
 }
 
 /** Ancho del menú (w-64) y separación con el botón, en px */
@@ -33,7 +35,7 @@ interface Posicion {
  * Se abre hacia arriba si no cabe debajo; se cierra con Esc, clic afuera, scroll o al
  * cambiar el tamaño de la ventana. Sin acciones no se muestra.
  */
-export function MenuAcciones({ etiqueta, acciones }: MenuAccionesProps) {
+export function MenuAcciones({ etiqueta, acciones, ocupado = false }: MenuAccionesProps) {
   const [abierto, setAbierto] = useState(false)
   const [posicion, setPosicion] = useState<Posicion | null>(null)
   const boton = useRef<HTMLButtonElement>(null)
@@ -129,10 +131,16 @@ export function MenuAcciones({ etiqueta, acciones }: MenuAccionesProps) {
         aria-haspopup="menu"
         aria-expanded={abierto}
         aria-controls={abierto ? id : undefined}
+        aria-busy={ocupado || undefined}
+        disabled={ocupado}
         onClick={() => (abierto ? cerrar(false) : setAbierto(true))}
-        className="inline-flex size-9 items-center justify-center rounded-campo border border-borde bg-white text-oscuro transition-colors duration-200 hover:bg-fondo motion-reduce:transition-none"
+        className="inline-flex size-9 items-center justify-center rounded-campo border border-borde bg-white text-oscuro transition-colors duration-200 hover:bg-fondo disabled:cursor-wait disabled:opacity-50 disabled:hover:bg-white motion-reduce:transition-none"
       >
-        <Icono nombre="puntos" tamano={20} strokeWidth={3} />
+        {ocupado ? (
+          <span className="size-4 animate-spin rounded-full border-2 border-borde border-t-azul motion-reduce:animate-none" aria-hidden="true" />
+        ) : (
+          <Icono nombre="puntos" tamano={20} strokeWidth={3} />
+        )}
       </button>
       {abierto &&
         createPortal(
