@@ -261,7 +261,6 @@ export function RecuperarContrasena() {
 
           {paso === 'nueva' && (
             <div className="space-y-5">
-              <h2 className="text-[22px] font-bold text-oscuro">Crea tu nueva contraseña</h2>
               <PasoNuevaContrasena
                 guardando={restablecer.isPending}
                 onGuardar={(c) => restablecer.mutate(c)}
