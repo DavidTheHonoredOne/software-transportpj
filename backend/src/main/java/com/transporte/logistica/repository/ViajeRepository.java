@@ -128,5 +128,29 @@ public interface ViajeRepository extends JpaRepository<Viaje, Integer> {
             @Param("estadoCancelado") EstadoViaje estadoCancelado
     );
 
+    @Query("""
+            SELECT v FROM Viaje v
+            JOIN FETCH v.ruta
+            WHERE v.bus.idBus = :idBus
+              AND v.estado <> :estadoCancelado
+            ORDER BY v.fechaSalida ASC
+            """)
+    List<Viaje> findNoCanceladosPorBusConRuta(
+            @Param("idBus") Integer idBus,
+            @Param("estadoCancelado") EstadoViaje estadoCancelado
+    );
+
+    @Query("""
+            SELECT v FROM Viaje v
+            JOIN FETCH v.ruta
+            WHERE v.conductor.idConductor = :idConductor
+              AND v.estado <> :estadoCancelado
+            ORDER BY v.fechaSalida ASC
+            """)
+    List<Viaje> findNoCanceladosPorConductorConRuta(
+            @Param("idConductor") Integer idConductor,
+            @Param("estadoCancelado") EstadoViaje estadoCancelado
+    );
+
     boolean existsByRutaIdRutaAndFechaSalida(Integer idRuta, OffsetDateTime fechaSalida);
 }

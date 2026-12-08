@@ -2,6 +2,7 @@ package com.transporte.logistica.controller;
 
 import com.transporte.logistica.dto.BusRequest;
 import com.transporte.logistica.dto.BusResponse;
+import com.transporte.logistica.dto.CambiarEstadoRequest;
 import com.transporte.logistica.dto.ConductorRequest;
 import com.transporte.logistica.dto.ConductorResponse;
 import com.transporte.logistica.dto.ProgramarViajeRequest;
@@ -14,6 +15,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -57,6 +59,14 @@ public class LogisticaAdminController {
         return ResponseEntity.status(HttpStatus.CREATED).body(logisticaAdminService.crearBus(request));
     }
 
+    @PatchMapping("/buses/{id}/estado")
+    public BusResponse cambiarEstadoBus(
+            @PathVariable String id,
+            @RequestBody(required = false) CambiarEstadoRequest request
+    ) {
+        return logisticaAdminService.cambiarEstadoBus(id, request);
+    }
+
     @GetMapping("/conductores")
     public List<ConductorResponse> listarConductores() {
         return logisticaAdminService.listarConductores();
@@ -65,6 +75,14 @@ public class LogisticaAdminController {
     @PostMapping("/conductores")
     public ResponseEntity<ConductorResponse> crearConductor(@Valid @RequestBody ConductorRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(logisticaAdminService.crearConductor(request));
+    }
+
+    @PatchMapping("/conductores/{id}/estado")
+    public ConductorResponse cambiarEstadoConductor(
+            @PathVariable String id,
+            @RequestBody(required = false) CambiarEstadoRequest request
+    ) {
+        return logisticaAdminService.cambiarEstadoConductor(id, request);
     }
 
     @GetMapping("/viajes")
