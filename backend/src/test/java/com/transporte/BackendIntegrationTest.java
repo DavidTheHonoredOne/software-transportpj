@@ -871,6 +871,16 @@ class BackendIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isString())
                 .andExpect(jsonPath("$.usuario.correo").value("google@kamino.test"));
+
+        // 9. Modo dev (sin GOOGLE_CLIENT_ID): admin@kamino.test no puede autenticarse por /auth/google -> 401
+        String jwtAdminGoogleDev = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0."
+                + "eyJlbWFpbCI6ImFkbWluQGthbWluby50ZXN0IiwiZ2l2ZW5fbmFtZSI6IkFkbWluIiwiZmFtaWx5X25hbWUiOiJLYW1pbm8ifQ."
+                + "sig";
+        mockMvc.perform(post("/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("credencial", jwtAdminGoogleDev))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("CREDENCIALES_INVALIDAS"));
     }
 
     private String login(String correo, String contrasena) throws Exception {
