@@ -125,66 +125,112 @@ public class ServicioCorreo {
                 + "Equipo Kamino";
     }
 
-    private static String construirRecuperacionHtml(String nombre, String enlace) {
+    private String construirRecuperacionHtml(String nombre, String enlace) {
         String plantilla = """
                 <!DOCTYPE html>
                 <html lang="es">
                 <head>
                   <meta charset="UTF-8">
                   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                  <meta name="color-scheme" content="light only">
+                  <meta name="supported-color-schemes" content="light only">
                   <title>Recupera tu contraseña de Kamino</title>
+                  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
                   <style>
                     @media only screen and (max-width: 620px) {
-                      .kamino-card { width: 100% !important; }
-                      .kamino-pad { padding: 20px !important; }
+                      .kamino-card { width: 100% !important; border-radius: 0 !important; }
+                      .kamino-pad { padding: 22px 18px !important; }
+                      .kamino-header { padding: 20px 18px 0 !important; }
+                      .kamino-title { font-size: 22px !important; line-height: 29px !important; }
+                      .kamino-brand-sub { display: none !important; }
                     }
                   </style>
                 </head>
-                <body style="margin:0; padding:0; background-color:#F8FAFC;">
+                <body style="margin:0; padding:0; background-color:#F8FAFC; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+                  <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">
+                    Restablece tu contraseña de Kamino. El enlace vence en 30 minutos.
+                  </div>
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                          style="background-color:#F8FAFC;">
                     <tr>
-                      <td align="center" style="padding:24px 12px;">
+                      <td align="center" style="padding:28px 12px;">
                         <table role="presentation" class="kamino-card" width="600" cellpadding="0" cellspacing="0"
                                border="0" style="width:100%; max-width:600px; background-color:#FFFFFF;
-                               border-radius:14px; overflow:hidden; box-shadow:0 6px 18px rgba(14,23,42,0.08);
-                               font-family:Arial,Helvetica,sans-serif; color:#0E172A;">
+                               border-radius:16px; overflow:hidden; box-shadow:0 10px 30px rgba(14,23,42,0.10);
+                               font-family:'Manrope','Plus Jakarta Sans','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;
+                               color:#0E172A;">
                           <tr>
-                            <td style="background-color:#0E172A; padding:24px 28px;">
+                            <td style="background-color:#0E172A; padding:0;">
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
-                                  <td style="font-size:24px; font-weight:bold; color:#FFFFFF;
-                                             letter-spacing:0.5px;">Kamino</td>
-                                  <td align="right">
-                                    <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
-                                                 padding:6px 10px; border-radius:999px; font-size:11px;
-                                                 font-weight:bold; letter-spacing:0.5px;">SEGURIDAD</span>
+                                  <td height="4" style="background-color:#2563EB; font-size:0; line-height:0;">&nbsp;</td>
+                                  <td width="34%" height="4" style="background-color:#F97316; font-size:0; line-height:0;">&nbsp;</td>
+                                </tr>
+                              </table>
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                  <td class="kamino-header" style="padding:22px 28px 0;">
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                      <tr>
+                                        <td width="50" valign="middle">
+                                          <img src="{{LOGO}}" width="38" height="38" alt="Kamino"
+                                               style="display:block; width:38px; height:38px; border:0; outline:none;
+                                                      text-decoration:none; border-radius:8px;">
+                                        </td>
+                                        <td valign="middle" style="padding-left:12px;">
+                                          <div style="font-size:22px; line-height:25px; font-weight:800; color:#FFFFFF;
+                                                      letter-spacing:-0.4px;">Kamino</div>
+                                          <div class="kamino-brand-sub" style="font-size:10px; line-height:15px;
+                                                      color:#94A3B8; letter-spacing:1.4px; text-transform:uppercase;">
+                                            Transporte intermunicipal
+                                          </div>
+                                        </td>
+                                        <td align="right" valign="middle">
+                                          <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
+                                                       padding:6px 11px; border-radius:999px; font-size:10px;
+                                                       line-height:12px; font-weight:700; letter-spacing:1.1px;">
+                                            SEGURIDAD
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    </table>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td class="kamino-header" style="padding:24px 28px 28px;">
+                                    <h1 class="kamino-title" style="margin:0 0 8px; font-size:26px; line-height:33px;
+                                                font-weight:800; color:#FFFFFF; letter-spacing:-0.6px;">
+                                      Recupera tu contraseña
+                                    </h1>
+                                    <p style="margin:0; font-size:13px; line-height:20px; color:#CBD5E1;">
+                                      Te ayudamos a volver a tu cuenta de forma segura.
+                                    </p>
                                   </td>
                                 </tr>
                               </table>
-                              <h1 style="margin:18px 0 0; font-size:22px; line-height:30px; color:#FFFFFF;">
-                                Recupera tu contraseña de Kamino
-                              </h1>
                             </td>
                           </tr>
                           <tr>
-                            <td class="kamino-pad" style="padding:28px;">
-                              <p style="margin:0 0 12px; font-size:15px; line-height:23px;">
+                            <td class="kamino-pad" style="padding:30px 28px 28px;">
+                              <p style="margin:0 0 10px; font-size:16px; line-height:24px; color:#0E172A;">
                                 Hola <strong>{{NOMBRE}}</strong>,
                               </p>
-                              <p style="margin:0 0 22px; font-size:14px; line-height:22px; color:#334155;">
+                              <p style="margin:0 0 24px; font-size:14px; line-height:22px; color:#475569;">
                                 Recibimos una solicitud para restablecer la contraseña de tu cuenta en Kamino.
+                                Si fuiste tú, crea una nueva contraseña con el botón de abajo.
                               </p>
 
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
-                                  <td align="center" style="padding:0 0 22px;">
+                                  <td align="center" style="padding:0 0 24px;">
                                     <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                                       <tr>
-                                        <td align="center" bgcolor="#2563EB" style="border-radius:10px;">
+                                        <td align="center" bgcolor="#2563EB"
+                                            style="border-radius:12px; box-shadow:0 8px 18px rgba(37,99,235,0.24);">
                                           <a href="{{ENLACE}}" target="_blank"
-                                             style="display:inline-block; padding:13px 26px; font-size:14px;
-                                                    font-weight:bold; color:#FFFFFF; text-decoration:none;">
+                                             style="display:inline-block; padding:15px 34px; font-size:15px;
+                                                    line-height:18px; font-weight:700; color:#FFFFFF;
+                                                    text-decoration:none; letter-spacing:0.2px;">
                                             Restablecer mi contraseña
                                           </a>
                                         </td>
@@ -195,29 +241,51 @@ public class ServicioCorreo {
                               </table>
 
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                                     style="background-color:#EFF6FF; border:1px solid #BFDBFE;
-                                     border-radius:10px;">
+                                     style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px;">
                                 <tr>
-                                  <td style="padding:14px 16px; font-size:13px; line-height:20px; color:#1E3A8A;">
-                                    <strong>El enlace vence en 30 minutos.</strong><br>
-                                    Si el botón no funciona, copia y pega este enlace:<br>
-                                    <span style="color:#2563EB; word-break:break-all;">{{ENLACE}}</span>
+                                  <td style="padding:16px 18px 6px;">
+                                    <span style="display:inline-block; background-color:#DBEAFE; color:#2563EB;
+                                                 padding:5px 9px; border-radius:999px; font-size:10px;
+                                                 line-height:12px; font-weight:700; letter-spacing:1px;">
+                                      DETALLES DE SEGURIDAD
+                                    </span>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:12px 18px 0; font-size:13px; line-height:21px; color:#334155;">
+                                    <strong style="color:#0E172A;">Vigencia:</strong> el enlace vence en 30 minutos.<br>
+                                    <strong style="color:#0E172A;">Uso único:</strong> solo puede utilizarse una vez.<br>
+                                    <strong style="color:#0E172A;">Enlace de respaldo:</strong>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:8px 18px 0;">
+                                    <div style="background-color:#FFFFFF; border:1px solid #E2E8F0; border-radius:8px;
+                                                padding:10px 12px; font-size:12px; line-height:18px;
+                                                color:#2563EB; word-break:break-all;">{{ENLACE}}</div>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:14px 18px 16px; font-size:12px; line-height:19px; color:#64748B;">
+                                    <strong style="color:#0E172A;">Consejo:</strong> Kamino nunca te pedirá tu
+                                    contraseña por correo. Si no solicitaste este cambio, ignora este mensaje.
                                   </td>
                                 </tr>
                               </table>
 
-                              <p style="margin:18px 0 0; font-size:13px; line-height:20px; color:#475569;">
-                                Si no solicitaste este cambio, ignora este mensaje. Tu contraseña no cambiará.
-                              </p>
                               <p style="margin:24px 0 0; font-size:14px; line-height:22px; color:#0E172A;">
-                                Equipo Kamino
+                                Un saludo,<br><strong>Equipo Kamino</strong>
                               </p>
                             </td>
                           </tr>
                           <tr>
-                            <td style="background-color:#0E172A; padding:18px 28px; text-align:center;
-                                       font-size:12px; line-height:18px; color:#CBD5E1;">
-                              © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                            <td style="background-color:#0E172A; padding:20px 28px; text-align:center;">
+                              <p style="margin:0 0 8px; font-size:12px; line-height:18px; color:#CBD5E1;">
+                                Kamino · Transporte intermunicipal
+                              </p>
+                              <p style="margin:0; font-size:11px; line-height:17px; color:#64748B;">
+                                © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                              </p>
                             </td>
                           </tr>
                         </table>
@@ -229,6 +297,7 @@ public class ServicioCorreo {
                 """;
 
         return plantilla
+                .replace("{{LOGO}}", escaparHtml(frontendUrl + "/kamino-logo-email.png"))
                 .replace("{{NOMBRE}}", escaparHtml(nombre))
                 .replace("{{ENLACE}}", escaparHtml(enlace));
     }
@@ -251,19 +320,22 @@ public class ServicioCorreo {
             String codigo = partes[2];
             String fondo = indice % 2 == 0 ? "#FFFFFF" : "#F8FAFC";
             filas.append("<tr style=\"background-color:").append(fondo).append(";\">")
-                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:13px; ")
-                    .append("color:#0E172A; text-align:center;\">")
-                    .append(escaparHtml(silla)).append("</td>")
-                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:13px; ")
-                    .append("color:#0E172A;\">")
-                    .append(escaparHtml(pasajero)).append("</td>")
-                    .append("<td style=\"padding:12px; border-bottom:1px solid #E2E8F0; font-size:12px; ")
+                    .append("<td class=\"kamino-table-cell\" style=\"padding:13px 10px; ")
+                    .append("border-bottom:1px solid #E2E8F0; font-size:13px; font-weight:700; ")
+                    .append("color:#0E172A; text-align:center; white-space:nowrap;\">")
+                    .append(escaparHtml(silla.isEmpty() ? "—" : silla)).append("</td>")
+                    .append("<td class=\"kamino-table-cell\" style=\"padding:13px 10px; ")
+                    .append("border-bottom:1px solid #E2E8F0; font-size:13px; color:#0E172A; ")
+                    .append("word-break:break-word;\">")
+                    .append(escaparHtml(pasajero.isEmpty() ? "—" : pasajero)).append("</td>")
+                    .append("<td class=\"kamino-table-cell\" style=\"padding:13px 10px; ")
+                    .append("border-bottom:1px solid #E2E8F0; font-size:12px; font-weight:600; ")
                     .append("color:#2563EB; word-break:break-all;\">")
-                    .append(escaparHtml(codigo)).append("</td></tr>");
+                    .append(escaparHtml(codigo.isEmpty() ? "—" : codigo)).append("</td></tr>");
             indice++;
         }
         if (filas.isEmpty()) {
-            filas.append("<tr><td colspan=\"3\" style=\"padding:14px; text-align:center; ")
+            filas.append("<tr><td colspan=\"3\" style=\"padding:16px; text-align:center; ")
                     .append("font-size:13px; color:#64748B;\">Sin tiquetes asociados.</td></tr>");
         }
 
@@ -273,78 +345,148 @@ public class ServicioCorreo {
                 <head>
                   <meta charset="UTF-8">
                   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                  <meta name="color-scheme" content="light only">
+                  <meta name="supported-color-schemes" content="light only">
                   <title>Comprobante de compra Kamino</title>
+                  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
                   <style>
                     @media only screen and (max-width: 620px) {
-                      .kamino-card { width: 100% !important; }
-                      .kamino-pad { padding: 20px !important; }
+                      .kamino-card { width: 100% !important; border-radius: 0 !important; }
+                      .kamino-pad { padding: 22px 18px !important; }
+                      .kamino-header { padding: 20px 18px 0 !important; }
+                      .kamino-title { font-size: 23px !important; line-height: 30px !important; }
+                      .kamino-brand-sub { display: none !important; }
+                      .kamino-total { font-size: 20px !important; line-height: 26px !important; }
+                      .kamino-table-cell { padding: 11px 7px !important; font-size: 12px !important; }
                     }
                   </style>
                 </head>
-                <body style="margin:0; padding:0; background-color:#F8FAFC;">
+                <body style="margin:0; padding:0; background-color:#F8FAFC; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+                  <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">
+                    Tu compra en Kamino fue confirmada. Código {{CODIGO}}.
+                  </div>
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                          style="background-color:#F8FAFC;">
                     <tr>
-                      <td align="center" style="padding:24px 12px;">
+                      <td align="center" style="padding:28px 12px;">
                         <table role="presentation" class="kamino-card" width="600" cellpadding="0" cellspacing="0"
                                border="0" style="width:100%; max-width:600px; background-color:#FFFFFF;
-                               border-radius:14px; overflow:hidden; box-shadow:0 6px 18px rgba(14,23,42,0.08);
-                               font-family:Arial,Helvetica,sans-serif; color:#0E172A;">
+                               border-radius:16px; overflow:hidden; box-shadow:0 10px 30px rgba(14,23,42,0.10);
+                               font-family:'Manrope','Plus Jakarta Sans','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;
+                               color:#0E172A;">
                           <tr>
-                            <td style="background-color:#0E172A; padding:24px 28px;">
+                            <td style="background-color:#0E172A; padding:0;">
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
-                                  <td style="font-size:24px; font-weight:bold; color:#FFFFFF;
-                                             letter-spacing:0.5px;">Kamino</td>
-                                  <td align="right">
-                                    <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
-                                                 padding:6px 10px; border-radius:999px; font-size:11px;
-                                                 font-weight:bold; letter-spacing:0.5px;">COMPROBANTE</span>
+                                  <td height="4" style="background-color:#2563EB; font-size:0; line-height:0;">&nbsp;</td>
+                                  <td width="34%" height="4" style="background-color:#F97316; font-size:0; line-height:0;">&nbsp;</td>
+                                </tr>
+                              </table>
+                              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                  <td class="kamino-header" style="padding:22px 28px 0;">
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                      <tr>
+                                        <td width="50" valign="middle">
+                                          <img src="{{LOGO}}" width="38" height="38" alt="Kamino"
+                                               style="display:block; width:38px; height:38px; border:0; outline:none;
+                                                      text-decoration:none; border-radius:8px;">
+                                        </td>
+                                        <td valign="middle" style="padding-left:12px;">
+                                          <div style="font-size:22px; line-height:25px; font-weight:800; color:#FFFFFF;
+                                                      letter-spacing:-0.4px;">Kamino</div>
+                                          <div class="kamino-brand-sub" style="font-size:10px; line-height:15px;
+                                                      color:#94A3B8; letter-spacing:1.4px; text-transform:uppercase;">
+                                            Transporte intermunicipal
+                                          </div>
+                                        </td>
+                                        <td align="right" valign="middle">
+                                          <span style="display:inline-block; background-color:#1E3A8A; color:#DBEAFE;
+                                                       padding:6px 11px; border-radius:999px; font-size:10px;
+                                                       line-height:12px; font-weight:700; letter-spacing:1.1px;">
+                                            COMPROBANTE
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    </table>
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td class="kamino-header" style="padding:24px 28px 28px;">
+                                    <span style="display:inline-block; background-color:#ECFDF3; color:#05603A;
+                                                 padding:5px 10px; border-radius:999px; font-size:10px;
+                                                 line-height:12px; font-weight:700; letter-spacing:1px;">
+                                      PAGO APROBADO
+                                    </span>
+                                    <h1 class="kamino-title" style="margin:14px 0 8px; font-size:26px; line-height:33px;
+                                                font-weight:800; color:#FFFFFF; letter-spacing:-0.6px;">
+                                      ¡Compra confirmada!
+                                    </h1>
+                                    <p style="margin:0; font-size:13px; line-height:20px; color:#CBD5E1;">
+                                      Tu pago fue aprobado y tus tiquetes ya están listos.
+                                    </p>
                                   </td>
                                 </tr>
                               </table>
-                              <h1 style="margin:18px 0 0; font-size:22px; line-height:30px; color:#FFFFFF;">
-                                Comprobante de compra Kamino
-                              </h1>
                             </td>
                           </tr>
                           <tr>
-                            <td class="kamino-pad" style="padding:28px;">
-                              <p style="margin:0 0 12px; font-size:15px; line-height:23px;">
+                            <td class="kamino-pad" style="padding:30px 28px 28px;">
+                              <p style="margin:0 0 10px; font-size:16px; line-height:24px; color:#0E172A;">
                                 Hola <strong>{{NOMBRE}}</strong>,
                               </p>
-                              <p style="margin:0 0 22px; font-size:14px; line-height:22px; color:#334155;">
-                                Tu compra en Kamino fue confirmada. Este es tu comprobante:
+                              <p style="margin:0 0 24px; font-size:14px; line-height:22px; color:#475569;">
+                                Gracias por viajar con Kamino. Este es el resumen de tu compra:
                               </p>
 
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                                     style="background-color:#F8FAFC; border:1px solid #E2E8F0;
-                                     border-radius:12px; padding:18px;">
+                                     style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:14px;">
                                 <tr>
-                                  <td style="padding:18px 18px 0;">
+                                  <td style="padding:20px 20px 0;">
                                     <span style="display:inline-block; background-color:#DBEAFE; color:#2563EB;
-                                                 padding:6px 10px; border-radius:999px; font-size:11px;
-                                                 font-weight:bold; letter-spacing:0.5px;">CÓDIGO DE COMPRA</span>
-                                    <div style="margin-top:10px; font-size:20px; line-height:26px;
-                                                font-weight:bold; color:#0E172A;">{{CODIGO}}</div>
+                                                 padding:5px 9px; border-radius:999px; font-size:10px;
+                                                 line-height:12px; font-weight:700; letter-spacing:1px;">
+                                      CÓDIGO DE COMPRA
+                                    </span>
+                                    <div style="margin-top:9px; font-size:22px; line-height:28px; font-weight:800;
+                                                color:#0E172A; letter-spacing:0.4px;">{{CODIGO}}</div>
                                   </td>
                                 </tr>
                                 <tr>
-                                  <td style="padding:16px 18px 0; font-size:14px; line-height:23px; color:#334155;">
-                                    <strong style="color:#0E172A;">Ruta:</strong> {{ORIGEN}} &rarr; {{DESTINO}}<br>
-                                    <strong style="color:#0E172A;">Salida:</strong> {{SALIDA}}
+                                  <td style="padding:18px 20px 0; font-size:10px; line-height:14px; font-weight:700;
+                                             color:#64748B; letter-spacing:1.2px; text-transform:uppercase;">
+                                    Ruta
                                   </td>
                                 </tr>
                                 <tr>
-                                  <td style="padding:18px;">
+                                  <td style="padding:4px 20px 0; font-size:16px; line-height:23px; font-weight:700;
+                                             color:#0E172A;">
+                                    {{ORIGEN}} <span style="color:#2563EB;">&rarr;</span> {{DESTINO}}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:16px 20px 0; font-size:10px; line-height:14px; font-weight:700;
+                                             color:#64748B; letter-spacing:1.2px; text-transform:uppercase;">
+                                    Salida
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:4px 20px 0; font-size:14px; line-height:21px; color:#334155;">
+                                    {{SALIDA}}
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style="padding:20px;">
                                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                                            border="0" style="background-color:#FFF7ED; border:1px solid #FED7AA;
-                                           border-radius:10px;">
+                                           border-radius:12px;">
                                       <tr>
-                                        <td style="padding:14px 16px; font-size:13px; font-weight:bold;
-                                                   color:#9A3412;">Total pagado</td>
-                                        <td align="right" style="padding:14px 16px; font-size:22px;
-                                                                 font-weight:bold; color:#F97316;">
+                                        <td style="padding:14px 16px; font-size:13px; line-height:18px;
+                                                   font-weight:700; color:#9A3412;">
+                                          Total pagado
+                                        </td>
+                                        <td align="right" class="kamino-total" style="padding:14px 16px; font-size:22px;
+                                                                 line-height:28px; font-weight:800; color:#F97316;">
                                           COP {{TOTAL}}
                                         </td>
                                       </tr>
@@ -353,25 +495,27 @@ public class ServicioCorreo {
                                 </tr>
                               </table>
 
-                              <p style="margin:24px 0 10px; font-size:14px; font-weight:bold; color:#2563EB;">
+                              <p style="margin:26px 0 10px; font-size:12px; line-height:16px; font-weight:800;
+                                        color:#2563EB; letter-spacing:1px; text-transform:uppercase;">
                                 Pasajeros y tiquetes
                               </p>
                               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                                      style="border-collapse:collapse; border:1px solid #E2E8F0;
-                                     border-radius:10px; overflow:hidden;">
+                                     border-radius:12px; overflow:hidden;">
                                 <tr style="background-color:#0E172A;">
-                                  <th align="center" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
-                                                            letter-spacing:0.5px;">SILLA</th>
-                                  <th align="left" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
-                                                          letter-spacing:0.5px;">PASAJERO</th>
-                                  <th align="left" style="padding:11px 12px; font-size:11px; color:#FFFFFF;
-                                                          letter-spacing:0.5px;">CÓDIGO DE TIQUETE</th>
+                                  <th align="center" style="padding:11px 8px; font-size:10px; color:#FFFFFF;
+                                                            font-weight:700; letter-spacing:1px;">SILLA</th>
+                                  <th align="left" style="padding:11px 8px; font-size:10px; color:#FFFFFF;
+                                                          font-weight:700; letter-spacing:1px;">PASAJERO</th>
+                                  <th align="left" style="padding:11px 8px; font-size:10px; color:#FFFFFF;
+                                                          font-weight:700; letter-spacing:1px;">CÓDIGO</th>
                                 </tr>
                                 {{FILAS}}
                               </table>
 
-                              <p style="margin:16px 0 0; font-size:13px; line-height:20px; color:#475569;">
-                                Presenta el código de tu tiquete al abordar.
+                              <p style="margin:18px 0 0; font-size:13px; line-height:20px; color:#475569;">
+                                Presenta el código de tu tiquete al abordar. También puedes consultar tu compra
+                                desde tu cuenta en Kamino.
                               </p>
                               <p style="margin:24px 0 0; font-size:14px; line-height:22px; color:#0E172A;">
                                 Buen viaje,<br><strong>Equipo Kamino</strong>
@@ -379,9 +523,13 @@ public class ServicioCorreo {
                             </td>
                           </tr>
                           <tr>
-                            <td style="background-color:#0E172A; padding:18px 28px; text-align:center;
-                                       font-size:12px; line-height:18px; color:#CBD5E1;">
-                              © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                            <td style="background-color:#0E172A; padding:20px 28px; text-align:center;">
+                              <p style="margin:0 0 8px; font-size:12px; line-height:18px; color:#CBD5E1;">
+                                Kamino · Transporte intermunicipal
+                              </p>
+                              <p style="margin:0; font-size:11px; line-height:17px; color:#64748B;">
+                                © 2026 Kamino · Proyecto académico · Universidad de Pamplona
+                              </p>
                             </td>
                           </tr>
                         </table>
@@ -393,6 +541,7 @@ public class ServicioCorreo {
                 """;
 
         return plantilla
+                .replace("{{LOGO}}", escaparHtml(frontendUrl + "/kamino-logo-email.png"))
                 .replace("{{NOMBRE}}", escaparHtml(nombre))
                 .replace("{{CODIGO}}", escaparHtml(comprobante.codigoCompra()))
                 .replace("{{ORIGEN}}", escaparHtml(comprobante.origen()))

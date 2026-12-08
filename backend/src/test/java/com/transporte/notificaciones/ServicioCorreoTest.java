@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
@@ -134,6 +135,13 @@ class ServicioCorreoTest {
         assertThat(html)
                 .contains(TOKEN)
                 .contains("Recupera tu contraseña de Kamino")
+                .contains("Kamino")
+                .contains("Transporte intermunicipal")
+                .contains("SEGURIDAD")
+                .contains("Restablecer mi contraseña")
+                .contains("30 minutos")
+                .contains("Uso único")
+                .contains("http://localhost:5173/kamino-logo-email.png")
                 .contains("#F8FAFC")
                 .contains("#0E172A")
                 .contains("#2563EB")
@@ -188,7 +196,9 @@ class ServicioCorreoTest {
                 .doesNotContain("vercel.app//recuperar");
         assertThat(html)
                 .contains("https://software-transportpj.vercel.app/recuperar?token=" + TOKEN)
-                .doesNotContain("vercel.app//recuperar");
+                .contains("https://software-transportpj.vercel.app/kamino-logo-email.png")
+                .doesNotContain("vercel.app//recuperar")
+                .doesNotContain("vercel.app//kamino-logo-email.png");
     }
 
     @Test
@@ -230,8 +240,16 @@ class ServicioCorreoTest {
         assertThat(json.path("subject").asText()).isEqualTo("Restablece tu contraseña de Kamino");
         assertThat(json.path("htmlContent").asText())
                 .contains("Recupera tu contraseña de Kamino")
+                .contains("Kamino")
+                .contains("Transporte intermunicipal")
+                .contains("SEGURIDAD")
                 .contains("https://software-transportpj.vercel.app/recuperar?token=" + TOKEN)
-                .doesNotContain("vercel.app//recuperar");
+                .contains("https://software-transportpj.vercel.app/kamino-logo-email.png")
+                .contains("#F8FAFC")
+                .contains("#0E172A")
+                .contains("#2563EB")
+                .doesNotContain("vercel.app//recuperar")
+                .doesNotContain("vercel.app//kamino-logo-email.png");
         assertThat(json.path("textContent").asText())
                 .contains(FRAGMENTO_CUERPO)
                 .contains("https://software-transportpj.vercel.app/recuperar?token=" + TOKEN);
@@ -273,10 +291,19 @@ class ServicioCorreoTest {
         assertThat(json.path("subject").asText()).isEqualTo("Comprobante de compra Kamino");
         assertThat(json.path("htmlContent").asText())
                 .contains("Comprobante de compra Kamino")
+                .contains("Kamino")
+                .contains("Transporte intermunicipal")
+                .contains("COMPROBANTE")
+                .contains("¡Compra confirmada!")
+                .contains("Total pagado")
                 .contains("KAM-2026-0001")
                 .contains("Pamplona")
                 .contains("Bucaramanga")
-                .contains("TIQ-001");
+                .contains("TIQ-001")
+                .contains("http://localhost:5173/kamino-logo-email.png")
+                .contains("#F8FAFC")
+                .contains("#0E172A")
+                .contains("#2563EB");
         assertThat(json.has("textContent")).isFalse();
         assertThat(logs())
                 .contains("[CORREO ENVIADO BREVO]")
@@ -335,6 +362,57 @@ class ServicioCorreoTest {
                 .doesNotContain("[CORREO MODO CONSOLA]");
     }
 
+    @Test
+    void escapaHtmlEnRecuperacionYComprobanteYConservaLaMarca() throws Exception {
+        List<JsonNode> payloads = new ArrayList<>();
+        String baseUrl = iniciarServidorBrevo(ex -> {
+            payloads.add(leerJson(ex));
+            responderJson(ex, 201, "{\"messageId\":\"<escape-2026@brevo.test>\"}");
+        });
+        ServicioCorreo servicio = crearServicioBrevo(baseUrl, "http://localhost:5173");
+        String nombreMalicioso = "<script>alert(\"x\")</script>";
+        String tokenMalicioso = "token<script>alert(1)</script>";
+
+        servicio.enviarRecuperacionContrasena(CORREO, nombreMalicioso, tokenMalicioso);
+        servicio.enviarComprobanteCompra(comprobanteMalicioso());
+
+        assertThat(payloads).hasSize(2);
+
+        String htmlRecuperacion = payloads.get(0).path("htmlContent").asText();
+        assertThat(htmlRecuperacion)
+                .contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;")
+                .contains("token&lt;script&gt;alert(1)&lt;/script&gt;")
+                .doesNotContain("<script>alert")
+                .contains("Kamino")
+                .contains("SEGURIDAD")
+                .contains("http://localhost:5173/kamino-logo-email.png")
+                .contains("#F8FAFC")
+                .contains("#0E172A")
+                .contains("#2563EB");
+
+        String htmlComprobante = payloads.get(1).path("htmlContent").asText();
+        assertThat(htmlComprobante)
+                .contains("&lt;img src=x onerror=alert(1)&gt;")
+                .contains("Pamplona &lt;script&gt;alert(1)&lt;/script&gt;")
+                .contains("Bucaramanga &amp; Cía")
+                .contains("&lt;i&gt;Pasajero&lt;/i&gt;")
+                .contains("TIQ-&lt;b&gt;1&lt;/b&gt;")
+                .doesNotContain("<script>alert(1)</script>")
+                .doesNotContain("<img src=x onerror=alert(1)>")
+                .doesNotContain("<i>Pasajero</i>")
+                .doesNotContain("<b>Ana</b>")
+                .contains("Kamino")
+                .contains("COMPROBANTE")
+                .contains("http://localhost:5173/kamino-logo-email.png")
+                .contains("#F8FAFC")
+                .contains("#0E172A")
+                .contains("#2563EB");
+
+        assertThat(payloads.get(0).path("textContent").asText())
+                .contains(nombreMalicioso)
+                .contains(tokenMalicioso);
+    }
+
     private ServicioCorreo crearServicio(String host, String username, String password) {
         return new ServicioCorreo(provider, host, username, password, "http://localhost:5173");
     }
@@ -385,6 +463,19 @@ class ServicioCorreoTest {
                 "2026-12-10T08:00:00-05:00",
                 45000L,
                 List.of("Silla 12 - Ana Pérez - Código TIQ-001")
+        );
+    }
+
+    private static ComprobanteCompra comprobanteMalicioso() {
+        return new ComprobanteCompra(
+                CORREO,
+                "<b>Ana</b>",
+                "<img src=x onerror=alert(1)>",
+                "Pamplona <script>alert(1)</script>",
+                "Bucaramanga & Cía",
+                "2026-12-10T08:00:00-05:00",
+                45000L,
+                List.of("Silla 1 - <i>Pasajero</i> - Código TIQ-<b>1</b>")
         );
     }
 
