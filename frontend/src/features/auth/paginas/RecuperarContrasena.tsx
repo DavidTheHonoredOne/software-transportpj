@@ -219,7 +219,6 @@ export function RecuperarContrasena() {
 
           {paso === 'correo' && (
             <div className="space-y-5">
-              <h2 className="text-[22px] font-bold text-oscuro">Escribe tu correo</h2>
               <PasoCorreo
                 enviando={solicitar.isPending}
                 onEnviar={(c) => {
