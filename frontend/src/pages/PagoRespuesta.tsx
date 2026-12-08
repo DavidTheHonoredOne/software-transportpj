@@ -27,9 +27,14 @@ const MAX_INTENTOS_RETORNO_FALLIDO = 3
 const INTERVALO_POLLING_MS = 4_000
 const DURACION_MAX_POLLING_MS = 10 * 60 * 1_000
 
+function normalizarParametroMp(valor: string | null): string {
+  const limpio = (valor ?? '').trim()
+  return limpio.toLowerCase() === 'null' ? '' : limpio
+}
+
 function esRetornoFallidoMercadoPago(searchParams: URLSearchParams): boolean {
-  const status = (searchParams.get('status') ?? '').trim().toLowerCase()
-  const collectionStatus = (searchParams.get('collection_status') ?? '').trim().toLowerCase()
+  const status = normalizarParametroMp(searchParams.get('status')).toLowerCase()
+  const collectionStatus = normalizarParametroMp(searchParams.get('collection_status')).toLowerCase()
   return (
     status === 'rejected' ||
     status === 'failure' ||
@@ -93,9 +98,9 @@ export function PagoRespuesta() {
   const [searchParams] = useSearchParams()
   const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
 
-  const queryPagoId = searchParams.get('pagoId')
-  const queryCodigoCompra = searchParams.get('codigoCompra')
-  const externalRef = searchParams.get('external_reference') ?? ''
+  const queryPagoId = normalizarParametroMp(searchParams.get('pagoId')) || null
+  const queryCodigoCompra = normalizarParametroMp(searchParams.get('codigoCompra')) || null
+  const externalRef = normalizarParametroMp(searchParams.get('external_reference'))
   const codigoSolicitado =
     formatearCodigoCompra(queryCodigoCompra) ?? extraerCodigoDesdeExternalRef(externalRef)
 
@@ -113,7 +118,7 @@ export function PagoRespuesta() {
 
   const cancelacionActiva = confirmandoCancelacion || cancelandoIntento
 
-  const mpPaymentId = (searchParams.get('payment_id') ?? '').trim()
+  const mpPaymentId = normalizarParametroMp(searchParams.get('payment_id'))
   const retornoFallidoMp = esRetornoFallidoMercadoPago(searchParams)
 
   const necesitaRecuperarContexto =
@@ -354,6 +359,21 @@ export function PagoRespuesta() {
     },
   })
 
+  const abrirPasarela = () => {
+    if (!redirectUrlEfectiva) return
+    if (pagoIdEfectivo && !errorInaccesible) {
+      guardarContextoPagoPendiente({
+        pagoId: pagoIdEfectivo,
+        compraId: contexto.compraId ?? codigoCompraEfectivo ?? pagoIdEfectivo,
+        codigoCompra: codigoCompraEfectivo,
+        viajeId: viajeIdEfectivo,
+        redirectUrl: redirectUrlEfectiva,
+        usuarioId,
+      })
+    }
+    window.location.assign(redirectUrlEfectiva)
+  }
+
   if (
     !pagoIdEfectivo &&
     !errorInaccesible &&
@@ -465,7 +485,7 @@ export function PagoRespuesta() {
   return (
     <Contenedor className="py-16">
       <div className="mx-auto max-w-lg rounded-tarjeta border border-borde bg-white p-8">
-        <PagoPendiente nota="La pasarela se abrió en otra pestaña. Si la cerraste sin pagar, puedes volver a abrirla o cancelar el intento aquí abajo." />
+        <PagoPendiente urlPasarela={redirectUrlEfectiva} onAbrirPasarela={abrirPasarela} />
         <div className="mt-2 flex flex-col items-center gap-2.5">
           <Boton
             variante="secundario"
@@ -476,15 +496,6 @@ export function PagoRespuesta() {
           >
             Ya completé el pago, verificar ahora
           </Boton>
-          {redirectUrlEfectiva && (
-            <Boton
-              variante="enlace"
-              tamano="sm"
-              onClick={() => window.open(redirectUrlEfectiva, '_blank', 'noopener,noreferrer')}
-            >
-              Abrir pasarela de Mercado Pago
-            </Boton>
-          )}
           <BotonEnlace to="/mis-tiquetes" variante="enlace" tamano="sm">
             Ir a mis tiquetes
           </BotonEnlace>

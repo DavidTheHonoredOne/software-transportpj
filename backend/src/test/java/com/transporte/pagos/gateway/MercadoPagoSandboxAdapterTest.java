@@ -170,9 +170,9 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(res.estado()).isEqualTo(EstadoPago.RECHAZADO);
         assertThat(res.referencia()).isEqualTo("ORDTST01M977CRSS14E3S7B5NKYB8JYN");
         assertThat(res.mensaje())
-                .isNotBlank()
-                .contains("rejected_by_issuer")
-                .hasSizeLessThanOrEqualTo(255);
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("rejected_by_issuer")
+                .doesNotContain("insufficient_amount");
     }
 
     @Test
@@ -203,6 +203,10 @@ class MercadoPagoSandboxAdapterTest {
         ResultadoPasarela resFund = adaptador.cobrar(solFund);
         assertThat(bodyToken.get().path("cardholder").path("name").asText()).isEqualTo("FUND");
         assertThat(resFund.estado()).isEqualTo(EstadoPago.RECHAZADO);
+        assertThat(resFund.mensaje())
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("insufficient_amount")
+                .doesNotContain("rejected_by_issuer");
 
         SolicitudCobroPasarela solVenceMal = new SolicitudCobroPasarela(
                 57, MetodoPago.TARJETA, new BigDecimal("35000"),
@@ -390,7 +394,9 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(rOk.mensaje()).isNull();
 
         assertThat(rRej.estado()).isEqualTo(EstadoPago.RECHAZADO);
-        assertThat(rRej.mensaje()).contains("cc_rejected_other_reason").hasSizeLessThanOrEqualTo(255);
+        assertThat(rRej.mensaje())
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("cc_rejected_other_reason");
 
         assertThat(rEmpty.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rEmpty.mensaje()).isNull();
@@ -447,7 +453,9 @@ class MercadoPagoSandboxAdapterTest {
 
         assertThat(rRechazado.estado()).isEqualTo(EstadoPago.RECHAZADO);
         assertThat(rRechazado.enProcesoBancario()).isFalse();
-        assertThat(rRechazado.mensaje()).contains("bank_error");
+        assertThat(rRechazado.mensaje())
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("bank_error");
     }
 
     @Test
@@ -578,7 +586,9 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(r2.enProcesoBancario()).isTrue();
 
         assertThat(r3.estado()).isEqualTo(EstadoPago.RECHAZADO);
-        assertThat(r3.mensaje()).contains("processing_error").hasSizeLessThanOrEqualTo(255);
+        assertThat(r3.mensaje())
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("processing_error");
         assertThat(r3.enProcesoBancario()).isFalse();
 
         assertThat(r4.estado()).isEqualTo(EstadoPago.PENDIENTE);
