@@ -61,8 +61,9 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void liberarReservasExpiradas() {
         OffsetDateTime ahora = FechaColombia.ahora();
-        List<Compra> vencidas = compraRepository.findByEstadoAndExpiraEnLessThanEqual(
-                EstadoCompra.PENDIENTE, ahora);
+        List<Compra> vencidas = new ArrayList<>(
+                compraRepository.findByEstadoAndExpiraEnLessThanEqual(EstadoCompra.PENDIENTE, ahora));
+        agregarPorViajeYaSalido(vencidas, null, ahora);
         expirarLista(vencidas, ahora);
     }
 
@@ -70,9 +71,39 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void liberarReservasExpiradasPorViaje(Integer idViaje) {
         OffsetDateTime ahora = FechaColombia.ahora();
-        List<Compra> vencidas = compraRepository.findByViajeIdViajeAndEstadoAndExpiraEnLessThanEqual(
-                idViaje, EstadoCompra.PENDIENTE, ahora);
+        List<Compra> vencidas = new ArrayList<>(
+                compraRepository.findByViajeIdViajeAndEstadoAndExpiraEnLessThanEqual(
+                        idViaje, EstadoCompra.PENDIENTE, ahora));
+        agregarPorViajeYaSalido(vencidas, idViaje, ahora);
         expirarLista(vencidas, ahora);
+    }
+
+    private void agregarPorViajeYaSalido(List<Compra> destino, Integer idViaje, OffsetDateTime ahora) {
+        if (entityManager == null) {
+            return;
+        }
+        String jpql = idViaje == null
+                ? "SELECT c FROM Compra c JOIN FETCH c.viaje v WHERE c.estado = :estado AND v.fechaSalida <= :ahora"
+                : "SELECT c FROM Compra c JOIN FETCH c.viaje v WHERE v.idViaje = :idViaje AND c.estado = :estado AND v.fechaSalida <= :ahora";
+        var query = entityManager.createQuery(jpql, Compra.class);
+        if (query == null) {
+            return;
+        }
+        if (idViaje != null) {
+            query.setParameter("idViaje", idViaje);
+        }
+        query.setParameter("estado", EstadoCompra.PENDIENTE);
+        query.setParameter("ahora", ahora);
+
+        Set<Integer> idsExistentes = new LinkedHashSet<>();
+        for (Compra c : destino) {
+            idsExistentes.add(c.getIdCompra());
+        }
+        for (Compra c : query.getResultList()) {
+            if (idsExistentes.add(c.getIdCompra())) {
+                destino.add(c);
+            }
+        }
     }
 
     private void expirarLista(List<Compra> vencidas, OffsetDateTime ahora) {
@@ -93,7 +124,11 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
             if (compra.getEstado() != EstadoCompra.PENDIENTE) {
                 continue;
             }
-            if (compra.getExpiraEn().isAfter(ahora)) {
+            boolean expiraVencida = compra.getExpiraEn() != null && !compra.getExpiraEn().isAfter(ahora);
+            boolean viajeSalio = compra.getViaje() != null
+                    && compra.getViaje().getFechaSalida() != null
+                    && !compra.getViaje().getFechaSalida().isAfter(ahora);
+            if (!expiraVencida && !viajeSalio) {
                 continue;
             }
 

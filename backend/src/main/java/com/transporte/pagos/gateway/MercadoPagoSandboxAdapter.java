@@ -381,7 +381,8 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
                     case "approved" -> {
                         return new ResultadoPasarela(EstadoPago.APROBADO, refPasarela, null);
                     }
-                    case "rejected", "cancelled", "canceled", "refunded", "charged_back" -> {
+                    case "rejected", "cancelled", "canceled", "refunded", "charged_back",
+                            "failed", "expired", "not_authorized" -> {
                         if (ultimoRechazoStatus.isEmpty()) {
                             ultimoRechazoStatus = status;
                             ultimoRechazoDetail = statusDetail;

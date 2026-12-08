@@ -283,6 +283,23 @@ class PagosPendientesIntegracionTest {
                             .header("Authorization", "Bearer " + tokenUsuarioB))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.accion").value("CANCELADO"));
+
+            // Consultar por external_reference devuelve el pago RECHAZADO al dueño y 404 a otro usuario,
+            // y nunca lo expone en GET /pagos/pendientes.
+            mockMvc.perform(get("/pagos/{id}", refPasarelaA1)
+                            .header("Authorization", "Bearer " + tokenUsuarioA))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(pagoA1Id))
+                    .andExpect(jsonPath("$.estado").value("rechazado"));
+
+            mockMvc.perform(get("/pagos/{id}", refPasarelaA1)
+                            .header("Authorization", "Bearer " + tokenUsuarioB))
+                    .andExpect(status().isNotFound());
+
+            mockMvc.perform(get("/pagos/pendientes")
+                            .header("Authorization", "Bearer " + tokenUsuarioA))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(0));
         } finally {
             mockMvc.perform(put("/admin/rutas/{id}", rutaId)
                     .header("Authorization", "Bearer " + tokenAdmin)

@@ -79,9 +79,10 @@ public class LogisticaPublicService {
         expiracionReservasHook.liberarReservasExpiradas();
 
         OffsetDateTime ahora = FechaColombia.ahora();
+        OffsetDateTime limiteCompra = ahora.plusMinutes(15);
         OffsetDateTime inicioDia = FechaColombia.inicioDelDia(fecha);
         OffsetDateTime finDia = FechaColombia.finDelDia(fecha);
-        OffsetDateTime desde = inicioDia.isAfter(ahora) ? inicioDia : ahora;
+        OffsetDateTime desde = inicioDia.isAfter(limiteCompra) ? inicioDia : limiteCompra;
         if (!desde.isBefore(finDia)) {
             return List.of();
         }
@@ -90,7 +91,7 @@ public class LogisticaPublicService {
         String destNorm = FechaColombia.normalizarTexto(destino);
 
         return viajeRepository.findDisponiblesEnRango(desde, finDia, EstadoViaje.CANCELADO).stream()
-                .filter(v -> v.getFechaSalida().isAfter(ahora))
+                .filter(v -> !v.getFechaSalida().isBefore(limiteCompra))
                 .filter(v -> FechaColombia.normalizarTexto(v.getRuta().getTerminalOrigen().getCiudad()).equals(origNorm)
                         && FechaColombia.normalizarTexto(v.getRuta().getTerminalDestino().getCiudad()).equals(destNorm))
                 .map(ViajeResumenResponse::from)
@@ -112,9 +113,10 @@ public class LogisticaPublicService {
         expiracionReservasHook.liberarReservasExpiradas();
 
         OffsetDateTime ahora = FechaColombia.ahora();
+        OffsetDateTime limiteCompra = ahora.plusMinutes(15);
         OffsetDateTime rangoInicio = FechaColombia.inicioDelDia(desdeFecha);
-        if (rangoInicio.isBefore(ahora)) {
-            rangoInicio = ahora;
+        if (rangoInicio.isBefore(limiteCompra)) {
+            rangoInicio = limiteCompra;
         }
         OffsetDateTime rangoFin = FechaColombia.finDelDia(desdeFecha.plusDays(dias - 1L));
 
@@ -123,7 +125,7 @@ public class LogisticaPublicService {
 
         List<Viaje> viajes = rangoInicio.isBefore(rangoFin)
                 ? viajeRepository.findDisponiblesEnRango(rangoInicio, rangoFin, EstadoViaje.CANCELADO).stream()
-                        .filter(v -> v.getFechaSalida().isAfter(ahora))
+                        .filter(v -> !v.getFechaSalida().isBefore(limiteCompra))
                         .filter(v -> FechaColombia.normalizarTexto(v.getRuta().getTerminalOrigen().getCiudad()).equals(origNorm)
                                 && FechaColombia.normalizarTexto(v.getRuta().getTerminalDestino().getCiudad()).equals(destNorm))
                         .toList()

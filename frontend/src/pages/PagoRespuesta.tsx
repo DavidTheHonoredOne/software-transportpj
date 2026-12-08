@@ -23,9 +23,12 @@ import { useCompraStore } from '@/store/compraStore'
 import { useSesionStore } from '@/store/sesionStore'
 import type { PagoPendienteResumen } from '@/types'
 
-const MAX_INTENTOS_RETORNO_FALLIDO = 3
+const MAX_INTENTOS_RETORNO_FALLIDO = 1
 const INTERVALO_POLLING_MS = 4_000
 const DURACION_MAX_POLLING_MS = 10 * 60 * 1_000
+const ESTADOS_FALLO_MP = new Set(['rejected', 'failure', 'cancelled', 'canceled'])
+const MENSAJE_RECHAZO_DEFECTO =
+  'El banco no aprobó el pago o la operación fue cancelada. Verifica tus datos o intenta con otro medio de pago.'
 
 function normalizarParametroMp(valor: string | null): string {
   const limpio = (valor ?? '').trim()
@@ -35,12 +38,21 @@ function normalizarParametroMp(valor: string | null): string {
 function esRetornoFallidoMercadoPago(searchParams: URLSearchParams): boolean {
   const status = normalizarParametroMp(searchParams.get('status')).toLowerCase()
   const collectionStatus = normalizarParametroMp(searchParams.get('collection_status')).toLowerCase()
-  return (
-    status === 'rejected' ||
-    status === 'failure' ||
-    collectionStatus === 'rejected' ||
-    collectionStatus === 'failure'
-  )
+  return ESTADOS_FALLO_MP.has(status) || ESTADOS_FALLO_MP.has(collectionStatus)
+}
+
+function sanitizarMensajeRechazo(mensaje: string | undefined | null): string {
+  const limpio = mensaje?.trim() ?? ''
+  if (!limpio) return MENSAJE_RECHAZO_DEFECTO
+  if (
+    /\b(NOT_AUTHORIZED|OTP|cc_rejected|rejected_by|insufficient_|bank_error|bad_filled|status_detail|failure|error)\b/i.test(
+      limpio,
+    ) ||
+    /\b[A-Z]{2,}_[A-Z0-9_]+\b/.test(limpio)
+  ) {
+    return MENSAJE_RECHAZO_DEFECTO
+  }
+  return limpio
 }
 
 function esErrorPagoInaccesible(error: unknown): boolean {
@@ -92,10 +104,14 @@ function buscarPendienteCoincidente(
 
 /** Vista puente de confirmación y retorno desde la pasarela bancaria PSE (/pago/respuesta). */
 export function PagoRespuesta() {
+  const [searchParams] = useSearchParams()
+  return <PagoRespuestaContenido key={searchParams.toString()} searchParams={searchParams} />
+}
+
+function PagoRespuestaContenido({ searchParams }: { searchParams: URLSearchParams }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const limpiarCompra = useCompraStore((s) => s.limpiar)
-  const [searchParams] = useSearchParams()
   const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
 
   const queryPagoId = normalizarParametroMp(searchParams.get('pagoId')) || null
@@ -104,7 +120,8 @@ export function PagoRespuesta() {
   const codigoSolicitado =
     formatearCodigoCompra(queryCodigoCompra) ?? extraerCodigoDesdeExternalRef(externalRef)
 
-  const contexto = leerContextoPagoPendiente(queryPagoId, codigoSolicitado)
+  // Captura inicial por visita para evitar que limpiarContextoPagoPendiente() borre el estado visible tras un rechazo.
+  const [contexto] = useState(() => leerContextoPagoPendiente(queryPagoId, codigoSolicitado))
   const perteneceAOtraSesion = Boolean(
     contexto.usuarioId && usuarioId && contexto.usuarioId !== usuarioId,
   )
@@ -140,6 +157,8 @@ export function PagoRespuesta() {
   )
 
   const pagoIdEfectivo = contexto.pagoId ?? pendienteRecuperado?.idPago ?? null
+  const identificadorConsulta =
+    pagoIdEfectivo ?? (consultaPendientes.isFetched && externalRef ? externalRef : null)
   const codigoCompraEfectivo =
     codigoSolicitado ??
     contexto.codigoCompra ??
@@ -148,13 +167,13 @@ export function PagoRespuesta() {
   const reservaIdCandidata = extraerReservaIdDesdeCodigo(codigoCompraEfectivo ?? contexto.compraId)
 
   const consulta = useQuery({
-    queryKey: ['pagos', 'respuesta', pagoIdEfectivo],
+    queryKey: ['pagos', 'respuesta', identificadorConsulta],
     queryFn: async () => {
-      const resultado = await compraApi.obtenerPago(pagoIdEfectivo!)
+      const resultado = await compraApi.obtenerPago(identificadorConsulta!)
       setIntentos((n) => n + 1)
       return resultado
     },
-    enabled: pagoIdEfectivo !== null && !perteneceAOtraSesion,
+    enabled: identificadorConsulta !== null && !perteneceAOtraSesion,
     retry: false,
     refetchInterval: (q) => {
       if (cancelacionActiva) return false
@@ -180,17 +199,17 @@ export function PagoRespuesta() {
     retry: false,
   })
 
-  // Si Mercado Pago redirigió con ?status=rejected en una pestaña sin sessionStorage y el pago ya sincronizó a RECHAZADO,
+  // Si el pago fue rechazado y no teníamos viajeId en sessionStorage (ej. pestaña distinta tras PSE),
   // recuperamos el viajeId de la reserva activa (si sigue vigente) para permitir reintentar de inmediato.
   const consultaReservaReintento = useQuery({
     queryKey: ['reservas', 'respuesta-reintento', reservaIdCandidata],
     queryFn: () => compraApi.obtenerReserva(reservaIdCandidata!),
     enabled:
       !perteneceAOtraSesion &&
-      pagoIdEfectivo === null &&
-      retornoFallidoMp &&
-      consultaPendientes.isSuccess &&
-      reservaIdCandidata !== null,
+      !contexto.viajeId &&
+      !pendienteRecuperado?.idViaje &&
+      reservaIdCandidata !== null &&
+      (retornoFallidoMp || consulta.data?.estado === 'rechazado'),
     retry: false,
   })
 
@@ -201,10 +220,19 @@ export function PagoRespuesta() {
 
   const { refetch } = consulta
   const pago = consulta.data
+  const pagoIdParaAcciones = pagoIdEfectivo ?? pago?.id ?? null
   const estadoActual = pago?.estado
   const redirectUrlEfectiva =
     contexto.redirectUrl ?? pendienteRecuperado?.urlPasarela ?? pago?.redirectUrl ?? null
-  const errorInaccesible = perteneceAOtraSesion || esErrorPagoInaccesible(consulta.error)
+  const infoErrorConsulta = consulta.error ? leerErrorApi(consulta.error) : null
+  const errorSesionOPermiso =
+    perteneceAOtraSesion ||
+    infoErrorConsulta?.estado === 401 ||
+    infoErrorConsulta?.estado === 403 ||
+    infoErrorConsulta?.codigo === 'NO_AUTENTICADO' ||
+    infoErrorConsulta?.codigo === 'SIN_PERMISO'
+  const errorNoEncontrado = !errorSesionOPermiso && esErrorPagoInaccesible(consulta.error)
+  const errorInaccesible = errorSesionOPermiso || (errorNoEncontrado && !retornoFallidoMp)
 
   useEffect(() => {
     if (errorInaccesible) {
@@ -221,19 +249,19 @@ export function PagoRespuesta() {
 
   // Persiste el contexto recuperado (incluyendo urlPasarela) en sessionStorage para reabrir Mercado Pago sin perderlo.
   useEffect(() => {
-    if (!pagoIdEfectivo || errorInaccesible || estadoActual === 'aprobado' || estadoActual === 'rechazado') {
+    if (!pagoIdParaAcciones || errorInaccesible || estadoActual === 'aprobado' || estadoActual === 'rechazado') {
       return
     }
     guardarContextoPagoPendiente({
-      pagoId: pagoIdEfectivo,
-      compraId: contexto.compraId ?? codigoCompraEfectivo ?? pagoIdEfectivo,
+      pagoId: pagoIdParaAcciones,
+      compraId: contexto.compraId ?? codigoCompraEfectivo ?? pagoIdParaAcciones,
       codigoCompra: codigoCompraEfectivo,
       viajeId: viajeIdEfectivo,
       redirectUrl: redirectUrlEfectiva,
       usuarioId,
     })
   }, [
-    pagoIdEfectivo,
+    pagoIdParaAcciones,
     contexto.compraId,
     codigoCompraEfectivo,
     viajeIdEfectivo,
@@ -246,7 +274,7 @@ export function PagoRespuesta() {
   // Detiene el polling al cumplirse los 10 minutos de vigencia de la reserva y ejecuta una verificación final.
   useEffect(() => {
     if (
-      !pagoIdEfectivo ||
+      !pagoIdParaAcciones ||
       errorInaccesible ||
       estadoActual === 'aprobado' ||
       estadoActual === 'rechazado' ||
@@ -260,7 +288,7 @@ export function PagoRespuesta() {
       void refetch({ cancelRefetch: false })
     }, restante)
     return () => window.clearTimeout(timer)
-  }, [pagoIdEfectivo, errorInaccesible, estadoActual, iniciadoEn, refetch, tiempoAgotado])
+  }, [pagoIdParaAcciones, errorInaccesible, estadoActual, iniciadoEn, refetch, tiempoAgotado])
 
   const compraConfirmadaActiva = compraConfirmadaActivaId(
     consultaCompraConfirmada.data?.estado,
@@ -268,9 +296,9 @@ export function PagoRespuesta() {
   )
   const retornoFallidoSinContexto =
     !errorInaccesible &&
-    pagoIdEfectivo === null &&
     retornoFallidoMp &&
-    consultaPendientes.isSuccess &&
+    (identificadorConsulta === null || errorNoEncontrado || consulta.isError) &&
+    !consultaPendientes.isPending &&
     !consultaCompraConfirmada.isFetching &&
     !compraConfirmadaActiva
   const rechazadoPorRetornoMp =
@@ -287,7 +315,7 @@ export function PagoRespuesta() {
   // Reconsulta inmediata al regresar desde la pestaña de Mercado Pago (desactivada si hubo 401/403/404 o se está cancelando).
   useEffect(() => {
     if (
-      !pagoIdEfectivo ||
+      !pagoIdParaAcciones ||
       errorInaccesible ||
       cancelacionActiva ||
       estadoActual === 'aprobado' ||
@@ -309,19 +337,20 @@ export function PagoRespuesta() {
       window.removeEventListener('focus', verificarInmediato)
       document.removeEventListener('visibilitychange', alCambiarVisibilidad)
     }
-  }, [pagoIdEfectivo, errorInaccesible, cancelacionActiva, estadoActual, mostrarRechazado, refetch])
+  }, [pagoIdParaAcciones, errorInaccesible, cancelacionActiva, estadoActual, mostrarRechazado, refetch])
 
   useEffect(() => {
-    if (!pago) return
-    if (pago.estado === 'aprobado') {
+    if (pago?.estado === 'aprobado') {
       limpiarContextoPagoPendiente()
+      void queryClient.invalidateQueries({ queryKey: ['pagos', 'pendientes'] })
       const compraDestino = pago.compraId ?? codigoCompraEfectivo ?? contexto.compraId
       const destino = compraDestino ? `/compra/confirmacion/${compraDestino}` : '/mis-tiquetes'
       navigate(destino, { replace: true })
     } else if (mostrarRechazado) {
       limpiarContextoPagoPendiente()
+      void queryClient.invalidateQueries({ queryKey: ['pagos', 'pendientes'] })
     }
-  }, [pago, mostrarRechazado, codigoCompraEfectivo, contexto.compraId, navigate])
+  }, [pago, mostrarRechazado, codigoCompraEfectivo, contexto.compraId, navigate, queryClient])
 
   const mutacionCancelar = useMutation({
     mutationFn: (idPago: string) => compraApi.cancelarPagoPendiente(idPago),
@@ -361,10 +390,10 @@ export function PagoRespuesta() {
 
   const abrirPasarela = () => {
     if (!redirectUrlEfectiva) return
-    if (pagoIdEfectivo && !errorInaccesible) {
+    if (pagoIdParaAcciones && !errorInaccesible) {
       guardarContextoPagoPendiente({
-        pagoId: pagoIdEfectivo,
-        compraId: contexto.compraId ?? codigoCompraEfectivo ?? pagoIdEfectivo,
+        pagoId: pagoIdParaAcciones,
+        compraId: contexto.compraId ?? codigoCompraEfectivo ?? pagoIdParaAcciones,
         codigoCompra: codigoCompraEfectivo,
         viajeId: viajeIdEfectivo,
         redirectUrl: redirectUrlEfectiva,
@@ -374,17 +403,19 @@ export function PagoRespuesta() {
     window.location.assign(redirectUrlEfectiva)
   }
 
-  if (
-    !pagoIdEfectivo &&
+  const esperandoVerificacionInicial =
     !errorInaccesible &&
-    ((necesitaRecuperarContexto && consultaPendientes.isPending) ||
-      consultaCompraConfirmada.isFetching ||
-      (retornoFallidoMp && consultaReservaReintento.isFetching))
-  ) {
+    ((!pagoIdEfectivo &&
+      ((necesitaRecuperarContexto && consultaPendientes.isPending) ||
+        consultaCompraConfirmada.isFetching ||
+        (identificadorConsulta !== null && consulta.isPending))) ||
+      (retornoFallidoMp && (consulta.isPending || consultaReservaReintento.isFetching)))
+
+  if (esperandoVerificacionInicial) {
     return <CargandoPagina texto="Verificando tu pago…" />
   }
 
-  if ((!pagoIdEfectivo && !retornoFallidoSinContexto) || errorInaccesible) {
+  if ((!pagoIdParaAcciones && !mostrarRechazado) || errorInaccesible) {
     return (
       <Contenedor className="py-16">
         <div className="mx-auto max-w-lg rounded-tarjeta border border-borde bg-white p-8">
@@ -410,7 +441,7 @@ export function PagoRespuesta() {
     )
   }
 
-  if (consulta.isError) {
+  if (consulta.isError && !mostrarRechazado) {
     return (
       <Contenedor className="py-16">
         <div className="mx-auto max-w-lg rounded-tarjeta border border-borde bg-white p-8">
@@ -436,11 +467,9 @@ export function PagoRespuesta() {
 
   if (mostrarRechazado) {
     const referenciaMp = mpPaymentId && mpPaymentId !== 'null' ? mpPaymentId : null
-    const mensajeRechazo =
-      pago?.mensaje ??
-      (expiradoSinConfirmacion
-        ? 'Se agotó el tiempo de espera sin recibir confirmación del banco.'
-        : 'El pago fue rechazado o cancelado en Mercado Pago.')
+    const mensajeRechazo = expiradoSinConfirmacion
+      ? 'Se agotó el tiempo de espera sin recibir confirmación del banco.'
+      : sanitizarMensajeRechazo(pago?.mensaje)
 
     return (
       <Contenedor className="py-16">
@@ -553,8 +582,8 @@ export function PagoRespuesta() {
             variante="peligro"
             cargando={mutacionCancelar.isPending}
             onClick={() => {
-              if (pagoIdEfectivo) {
-                mutacionCancelar.mutate(pagoIdEfectivo)
+              if (pagoIdParaAcciones) {
+                mutacionCancelar.mutate(pagoIdParaAcciones)
               }
             }}
           >
