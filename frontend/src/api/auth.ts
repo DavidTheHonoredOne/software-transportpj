@@ -6,6 +6,7 @@ import type {
   RestablecerDatos,
   SesionRespuesta,
   Usuario,
+  ValidarTokenRespuesta,
 } from '@/types'
 
 export const authApi = {
@@ -23,4 +24,9 @@ export const authApi = {
 
   restablecer: (datos: RestablecerDatos) =>
     api.post<SesionRespuesta>('/auth/restablecer', datos).then((r) => r.data),
+
+  validarToken: (token: string) =>
+    api
+      .get<ValidarTokenRespuesta>('/auth/recuperar/validar', { params: { token } })
+      .then((r) => r.data),
 }
