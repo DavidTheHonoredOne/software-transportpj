@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 interface ModalProps {
@@ -14,13 +14,21 @@ interface ModalProps {
 
 export function Modal({ abierto, onCerrar, titulo, children, bloqueado = false, ilustracion }: ModalProps) {
   const panel = useRef<HTMLDivElement>(null)
+  // onCerrar suele llegar como función nueva en cada render. Si el efecto dependiera de ella,
+  // se limpiaría y volvería a correr con cada letra, devolviendo el foco al panel (bug del admin).
+  const cerrarRef = useRef(onCerrar)
+  const bloqueadoRef = useRef(bloqueado)
+  useLayoutEffect(() => {
+    cerrarRef.current = onCerrar
+    bloqueadoRef.current = bloqueado
+  })
 
   useEffect(() => {
     if (!abierto) return
     const anterior = document.activeElement as HTMLElement | null
     panel.current?.focus()
     const alPresionar = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !bloqueado) onCerrar()
+      if (e.key === 'Escape' && !bloqueadoRef.current) cerrarRef.current()
     }
     document.addEventListener('keydown', alPresionar)
     document.body.style.overflow = 'hidden'
@@ -29,7 +37,7 @@ export function Modal({ abierto, onCerrar, titulo, children, bloqueado = false, 
       document.body.style.overflow = ''
       anterior?.focus()
     }
-  }, [abierto, bloqueado, onCerrar])
+  }, [abierto])
 
   if (!abierto) return null
 

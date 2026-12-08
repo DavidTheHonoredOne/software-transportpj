@@ -5,9 +5,11 @@ import { RequiereSesion } from './RequiereSesion'
 import { RequiereAdmin } from './RequiereAdmin'
 import { SoloInvitados } from './SoloInvitados'
 import { NoEncontrado } from './NoEncontrado'
-import { AdminFlota } from '@/features/admin/paginas/AdminFlota'
+import { AdminConductores } from '@/features/admin/paginas/AdminConductores'
+import { AdminBuses } from '@/features/admin/paginas/AdminBuses'
 import { AdminRutas } from '@/features/admin/paginas/AdminRutas'
 import { AdminViajes } from '@/features/admin/paginas/AdminViajes'
+import { AdminProgramarViaje } from '@/features/admin/paginas/AdminProgramarViaje'
 import { Ingresar } from '@/features/auth/paginas/Ingresar'
 import { Registro } from '@/features/auth/paginas/Registro'
 import { RecuperarContrasena } from '@/features/auth/paginas/RecuperarContrasena'
@@ -59,7 +61,11 @@ export const router = createBrowserRouter([
           { index: true, element: <Navigate to="/admin/rutas" replace /> },
           { path: 'rutas', element: <AdminRutas /> },
           { path: 'viajes', element: <AdminViajes /> },
-          { path: 'flota', element: <AdminFlota /> },
+          { path: 'viajes/programar', element: <AdminProgramarViaje /> },
+          { path: 'buses', element: <AdminBuses /> },
+          { path: 'conductores', element: <AdminConductores /> },
+          // Ruta vieja: los enlaces guardados siguen funcionando.
+          { path: 'flota', element: <Navigate to="/admin/buses" replace /> },
         ],
       },
     ],

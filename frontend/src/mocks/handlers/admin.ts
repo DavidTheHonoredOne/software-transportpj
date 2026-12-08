@@ -6,36 +6,22 @@ import type {
   Conductor,
   ConductorDatos,
   DetallesCruce,
+  EstadoBusManual,
+  EstadoConductorManual,
+  EstadoViaje,
   ProgramarViajeDatos,
+  ProximoViaje,
   Ruta,
   RutaDatos,
   ViajeAdmin,
 } from '@/types'
 import { db, guardar } from '../db'
-import type { ViajeDb } from '../modelo'
+import type { BusDb, ConductorDb, ViajeDb } from '../modelo'
 import { buscarRuta, mismaCiudad } from '../servicios'
 import { API, autenticarAdmin, error, latencia, nuevoId } from '../utils'
 
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/
 const HORA_REGEX = /^\d{2}:\d{2}$/
-
-function toViajeAdmin(viaje: ViajeDb): ViajeAdmin {
-  const ruta = buscarRuta(viaje.rutaId)!
-  const bus = db.buses.find((b) => b.id === viaje.busId)!
-  const conductor = db.conductores.find((c) => c.id === viaje.conductorId)!
-  return {
-    id: viaje.id,
-    rutaId: ruta.id,
-    origen: ruta.origen,
-    destino: ruta.destino,
-    salida: viaje.salida,
-    llegada: dayjs(viaje.salida).add(ruta.duracionMin, 'minute').format(),
-    busId: bus.id,
-    busNumero: bus.numero,
-    conductorId: conductor.id,
-    conductorNombre: `${conductor.nombres} ${conductor.apellidos}`,
-  }
-}
 
 function validarRutaDatos(datos: Partial<RutaDatos>): Record<string, string> {
   const detalles: Record<string, string> = {}
@@ -64,13 +50,102 @@ function seCruzan(aInicio: dayjs.Dayjs, aFin: dayjs.Dayjs, bInicio: dayjs.Dayjs,
   return aInicio.isBefore(bFin) && bInicio.isBefore(aFin)
 }
 
-function construirDetallesCruce(
-  conflicto: ViajeDb,
-  salida: dayjs.Dayjs,
-  llegada: dayjs.Dayjs,
-): DetallesCruce {
+// ── Cálculos de estado (Admin v2) ──
+
+const viajesVigentes = () => db.viajes.filter((v) => !v.cancelado)
+const hoyIso = () => dayjs().format('YYYY-MM-DD')
+const licenciaVencida = (c: ConductorDb) => !!c.licenciaVence && c.licenciaVence < hoyIso()
+
+function estadoViaje(viaje: ViajeDb): EstadoViaje {
+  if (viaje.cancelado) return 'cancelado'
+  const { inicio, fin } = intervaloViaje(viaje)
+  const ahora = dayjs()
+  if (ahora.isBefore(inicio)) return 'programado'
+  return ahora.isBefore(fin) ? 'en_curso' : 'finalizado'
+}
+
+/** Próximo viaje que aún no sale (de cualquier día). */
+function proximoViaje(filtro: (v: ViajeDb) => boolean): ProximoViaje | null {
+  const ahora = dayjs()
+  const siguiente = viajesVigentes()
+    .filter((v) => filtro(v) && dayjs(v.salida).isAfter(ahora))
+    .sort((a, b) => a.salida.localeCompare(b.salida))[0]
+  if (!siguiente) return null
+  const ruta = buscarRuta(siguiente.rutaId)!
+  return { viajeId: siguiente.id, salida: siguiente.salida, origen: ruta.origen, destino: ruta.destino }
+}
+
+/** en_viaje si está rodando ahora; con_viaje si tiene un viaje que sale hoy; si no, disponible. */
+function estadoCalculado(filtro: (v: ViajeDb) => boolean): 'en_viaje' | 'con_viaje' | 'disponible' {
+  const ahora = dayjs()
+  const suyos = viajesVigentes().filter(filtro)
+  if (
+    suyos.some((v) => {
+      const { inicio, fin } = intervaloViaje(v)
+      return !ahora.isBefore(inicio) && ahora.isBefore(fin)
+    })
+  ) {
+    return 'en_viaje'
+  }
+  const hoy = hoyIso()
+  if (suyos.some((v) => dayjs(v.salida).isAfter(ahora) && dayjs(v.salida).format('YYYY-MM-DD') === hoy)) {
+    return 'con_viaje'
+  }
+  return 'disponible'
+}
+
+const tieneViajesProgramados = (filtro: (v: ViajeDb) => boolean) =>
+  viajesVigentes().some((v) => filtro(v) && dayjs(v.salida).isAfter(dayjs()))
+
+function busPublico(b: BusDb): Bus {
+  const filtro = (v: ViajeDb) => v.busId === b.id
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { eliminado, ...resto } = b
+  return {
+    ...resto,
+    estado: b.estado === 'disponible' ? estadoCalculado(filtro) : b.estado,
+    proximoViaje: proximoViaje(filtro),
+  }
+}
+
+function conductorPublico(c: ConductorDb): Conductor {
+  const filtro = (v: ViajeDb) => v.conductorId === c.id
+  const hoy = hoyIso()
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { inactivo, eliminado, ...resto } = c
+  return {
+    ...resto,
+    estado: inactivo || licenciaVencida(c) ? 'inactivo' : estadoCalculado(filtro),
+    viajesHoy: viajesVigentes().filter((v) => filtro(v) && dayjs(v.salida).format('YYYY-MM-DD') === hoy).length,
+    proximoViaje: proximoViaje(filtro),
+  }
+}
+
+function toViajeAdmin(viaje: ViajeDb): ViajeAdmin {
+  const ruta = buscarRuta(viaje.rutaId)!
+  const bus = db.buses.find((b) => b.id === viaje.busId)!
+  const conductor = db.conductores.find((c) => c.id === viaje.conductorId)!
+  return {
+    id: viaje.id,
+    rutaId: ruta.id,
+    origen: ruta.origen,
+    destino: ruta.destino,
+    salida: viaje.salida,
+    llegada: dayjs(viaje.salida).add(ruta.duracionMin, 'minute').format(),
+    busId: bus.id,
+    busNumero: bus.numero,
+    conductorId: conductor.id,
+    conductorNombre: `${conductor.nombres} ${conductor.apellidos}`,
+    estado: estadoViaje(viaje),
+    busPlaca: bus.placa,
+    capacidad: bus.capacidad,
+    sillasVendidas: viaje.vendidas.length,
+  }
+}
+
+function construirDetallesCruce(conflicto: ViajeDb, salida: dayjs.Dayjs, llegada: dayjs.Dayjs): DetallesCruce {
   const intervaloConflicto = intervaloViaje(conflicto)
-  const solapados = db.viajes.filter((v) => {
+  const solapados = viajesVigentes().filter((v) => {
     const iv = intervaloViaje(v)
     return seCruzan(iv.inicio, iv.fin, salida, llegada)
   })
@@ -84,12 +159,36 @@ function construirDetallesCruce(
       llegada: intervaloConflicto.fin.format(),
     },
     busesLibres: db.buses
-      .filter((b) => b.estado !== 'mantenimiento' && !busesOcupados.has(b.id))
+      .filter((b) => !b.eliminado && b.estado === 'disponible' && !busesOcupados.has(b.id))
       .map((b) => ({ id: b.id, numero: b.numero })),
     conductoresLibres: db.conductores
-      .filter((c) => !conductoresOcupados.has(c.id))
+      .filter((c) => !c.eliminado && !c.inactivo && !licenciaVencida(c) && !conductoresOcupados.has(c.id))
       .map((c) => ({ id: c.id, nombre: `${c.nombres} ${c.apellidos}` })),
   }
+}
+
+const PLACA_REGEX = /^[A-Z]{3}-\d{3}$/
+const CEDULA_REGEX = /^\d{6,10}$/
+const LICENCIAS = ['C1', 'C2', 'C3']
+
+/** Valida los datos de un conductor (los campos Admin v2 son opcionales para no romper el contrato actual). */
+function validarConductor(datos: Partial<ConductorDatos>, idActual?: string) {
+  const detalles: Record<string, string> = {}
+  if (!datos.nombres?.trim()) detalles.nombres = 'Indica los nombres del conductor.'
+  if (!datos.apellidos?.trim()) detalles.apellidos = 'Indica los apellidos del conductor.'
+  if (!datos.licencia?.trim()) detalles.licencia = 'Indica la licencia de conducción.'
+  else if (!LICENCIAS.includes(datos.licencia.trim().toUpperCase())) detalles.licencia = 'Elige una categoría válida.'
+  if (datos.cedula !== undefined && !CEDULA_REGEX.test(datos.cedula)) detalles.cedula = 'La cédula debe tener de 6 a 10 números.'
+  if (datos.licenciaVence !== undefined && (!FECHA_REGEX.test(datos.licenciaVence) || datos.licenciaVence < hoyIso())) {
+    detalles.licenciaVence = 'La licencia no puede estar vencida.'
+  }
+  if (Object.keys(detalles).length > 0) {
+    return error(400, 'DATOS_INVALIDOS', 'Revisa los datos del conductor.', detalles)
+  }
+  if (datos.cedula && db.conductores.some((c) => !c.eliminado && c.id !== idActual && c.cedula === datos.cedula)) {
+    return error(409, 'CONDUCTOR_DUPLICADO', 'Ya existe un conductor con esa cédula.')
+  }
+  return null
 }
 
 export const adminHandlers = [
@@ -155,24 +254,12 @@ export const adminHandlers = [
     return HttpResponse.json(ruta)
   }),
 
+  // ── Buses ──
   http.get(`${API}/admin/buses`, async ({ request }) => {
     await latencia()
     const admin = autenticarAdmin(request)
     if (admin instanceof Response) return admin
-    const ahora = dayjs()
-    const busesEnViaje = new Set(
-      db.viajes
-        .filter((v) => {
-          const { inicio, fin } = intervaloViaje(v)
-          return !ahora.isBefore(inicio) && ahora.isBefore(fin)
-        })
-        .map((v) => v.busId),
-    )
-    const respuesta: Bus[] = db.buses.map((b) => ({
-      ...b,
-      estado: b.estado === 'mantenimiento' ? 'mantenimiento' : busesEnViaje.has(b.id) ? 'en_viaje' : 'disponible',
-    }))
-    return HttpResponse.json(respuesta)
+    return HttpResponse.json(db.buses.filter((b) => !b.eliminado).map(busPublico))
   }),
 
   http.post(`${API}/admin/buses`, async ({ request }) => {
@@ -181,25 +268,26 @@ export const adminHandlers = [
     if (admin instanceof Response) return admin
     const datos = (await request.json()) as Partial<BusDatos>
     const detalles: Record<string, string> = {}
+    const placa = datos.placa?.trim().toUpperCase() ?? ''
     if (!datos.numero?.trim()) detalles.numero = 'Indica el número del bus.'
-    if (!datos.placa?.trim()) detalles.placa = 'Indica la placa del bus.'
-    if (!Number.isInteger(datos.capacidad) || (datos.capacidad ?? 0) <= 0) {
-      detalles.capacidad = 'La capacidad debe ser mayor que cero.'
+    if (!placa) detalles.placa = 'Indica la placa del bus.'
+    else if (!PLACA_REGEX.test(placa)) detalles.placa = 'La placa debe tener 3 letras y 3 números (ABC-123).'
+    if (!Number.isInteger(datos.capacidad) || (datos.capacidad ?? 0) < 20 || (datos.capacidad ?? 0) > 45) {
+      detalles.capacidad = 'El bus debe tener entre 20 y 45 sillas.'
     }
     if (Object.keys(detalles).length > 0) {
       return error(400, 'DATOS_INVALIDOS', 'Revisa los datos del bus.', detalles)
     }
 
     const numero = datos.numero!.trim()
-    const placa = datos.placa!.trim().toUpperCase()
     if (
       db.buses.some(
-        (b) => b.numero.toLowerCase() === numero.toLowerCase() || b.placa.toUpperCase() === placa,
+        (b) => !b.eliminado && (b.numero.toLowerCase() === numero.toLowerCase() || b.placa.toUpperCase() === placa),
       )
     ) {
       return error(409, 'BUS_DUPLICADO', 'Ya existe un bus con ese número o placa.')
     }
-    const nuevo: Bus = {
+    const nuevo: BusDb = {
       id: nuevoId('b'),
       numero,
       placa,
@@ -209,35 +297,47 @@ export const adminHandlers = [
     }
     db.buses.push(nuevo)
     guardar()
-    return HttpResponse.json(nuevo, { status: 201 })
+    return HttpResponse.json(busPublico(nuevo), { status: 201 })
   }),
 
+  http.patch(`${API}/admin/buses/:id/estado`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const bus = db.buses.find((b) => b.id === params.id && !b.eliminado)
+    if (!bus) return error(404, 'NO_ENCONTRADO', 'El bus no existe.')
+    const { estado } = (await request.json()) as { estado: EstadoBusManual }
+    if (!['disponible', 'mantenimiento', 'inactivo'].includes(estado)) {
+      return error(400, 'DATOS_INVALIDOS', 'Estado no válido.')
+    }
+    if (estado !== 'disponible' && tieneViajesProgramados((v) => v.busId === bus.id)) {
+      return error(409, 'BUS_CON_VIAJES', 'El bus tiene viajes programados. Cancélalos o cámbiales el bus primero.')
+    }
+    bus.estado = estado
+    guardar()
+    return HttpResponse.json(busPublico(bus))
+  }),
+
+  http.delete(`${API}/admin/buses/:id`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const bus = db.buses.find((b) => b.id === params.id && !b.eliminado)
+    if (!bus) return error(404, 'NO_ENCONTRADO', 'El bus no existe.')
+    if (tieneViajesProgramados((v) => v.busId === bus.id)) {
+      return error(409, 'BUS_CON_VIAJES', 'No se puede eliminar: el bus tiene viajes programados.')
+    }
+    bus.eliminado = true
+    guardar()
+    return new HttpResponse(null, { status: 204 })
+  }),
+
+  // ── Conductores ──
   http.get(`${API}/admin/conductores`, async ({ request }) => {
     await latencia()
     const admin = autenticarAdmin(request)
     if (admin instanceof Response) return admin
-    const ahora = dayjs()
-    const hoy = ahora.format('YYYY-MM-DD')
-    const enViaje = new Set(
-      db.viajes
-        .filter((v) => {
-          const { inicio, fin } = intervaloViaje(v)
-          return !ahora.isBefore(inicio) && ahora.isBefore(fin)
-        })
-        .map((v) => v.conductorId),
-    )
-    const viajesHoy = new Map<string, number>()
-    for (const v of db.viajes) {
-      if (dayjs(v.salida).format('YYYY-MM-DD') === hoy) {
-        viajesHoy.set(v.conductorId, (viajesHoy.get(v.conductorId) ?? 0) + 1)
-      }
-    }
-    const respuesta: Conductor[] = db.conductores.map((c) => ({
-      ...c,
-      estado: enViaje.has(c.id) ? 'en_viaje' : 'disponible',
-      viajesHoy: viajesHoy.get(c.id) ?? 0,
-    }))
-    return HttpResponse.json(respuesta)
+    return HttpResponse.json(db.conductores.filter((c) => !c.eliminado).map(conductorPublico))
   }),
 
   http.post(`${API}/admin/conductores`, async ({ request }) => {
@@ -245,26 +345,80 @@ export const adminHandlers = [
     const admin = autenticarAdmin(request)
     if (admin instanceof Response) return admin
     const datos = (await request.json()) as Partial<ConductorDatos>
-    const detalles: Record<string, string> = {}
-    if (!datos.nombres?.trim()) detalles.nombres = 'Indica los nombres del conductor.'
-    if (!datos.apellidos?.trim()) detalles.apellidos = 'Indica los apellidos del conductor.'
-    if (!datos.licencia?.trim()) detalles.licencia = 'Indica la licencia de conducción.'
-    if (Object.keys(detalles).length > 0) {
-      return error(400, 'DATOS_INVALIDOS', 'Revisa los datos del conductor.', detalles)
-    }
+    const invalido = validarConductor(datos)
+    if (invalido) return invalido
 
-    const base = {
+    const nuevo: ConductorDb = {
       id: nuevoId('c'),
       nombres: datos.nombres!.trim(),
       apellidos: datos.apellidos!.trim(),
-      licencia: datos.licencia!.trim(),
+      licencia: datos.licencia!.trim().toUpperCase(),
+      cedula: datos.cedula,
+      licenciaVence: datos.licenciaVence,
+      celular: datos.celular?.trim() || undefined,
     }
-    db.conductores.push(base)
+    db.conductores.push(nuevo)
     guardar()
-    const respuesta: Conductor = { ...base, estado: 'disponible', viajesHoy: 0 }
-    return HttpResponse.json(respuesta, { status: 201 })
+    return HttpResponse.json(conductorPublico(nuevo), { status: 201 })
   }),
 
+  http.put(`${API}/admin/conductores/:id`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const conductor = db.conductores.find((c) => c.id === params.id && !c.eliminado)
+    if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor no existe.')
+    const datos = (await request.json()) as Partial<ConductorDatos>
+    const invalido = validarConductor(datos, conductor.id)
+    if (invalido) return invalido
+    conductor.nombres = datos.nombres!.trim()
+    conductor.apellidos = datos.apellidos!.trim()
+    conductor.licencia = datos.licencia!.trim().toUpperCase()
+    conductor.cedula = datos.cedula ?? conductor.cedula
+    conductor.licenciaVence = datos.licenciaVence ?? conductor.licenciaVence
+    conductor.celular = datos.celular?.trim() || conductor.celular
+    guardar()
+    return HttpResponse.json(conductorPublico(conductor))
+  }),
+
+  http.patch(`${API}/admin/conductores/:id/estado`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const conductor = db.conductores.find((c) => c.id === params.id && !c.eliminado)
+    if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor no existe.')
+    const { estado } = (await request.json()) as { estado: EstadoConductorManual }
+    if (!['disponible', 'inactivo'].includes(estado)) return error(400, 'DATOS_INVALIDOS', 'Estado no válido.')
+    if (estado === 'inactivo' && tieneViajesProgramados((v) => v.conductorId === conductor.id)) {
+      return error(
+        409,
+        'CONDUCTOR_CON_VIAJES',
+        'El conductor tiene viajes programados. Cancélalos o cámbiales el conductor primero.',
+      )
+    }
+    if (estado === 'disponible' && licenciaVencida(conductor)) {
+      return error(400, 'DATOS_INVALIDOS', 'La licencia está vencida: actualiza su vencimiento para reactivarlo.')
+    }
+    conductor.inactivo = estado === 'inactivo'
+    guardar()
+    return HttpResponse.json(conductorPublico(conductor))
+  }),
+
+  http.delete(`${API}/admin/conductores/:id`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const conductor = db.conductores.find((c) => c.id === params.id && !c.eliminado)
+    if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor no existe.')
+    if (tieneViajesProgramados((v) => v.conductorId === conductor.id)) {
+      return error(409, 'CONDUCTOR_CON_VIAJES', 'No se puede eliminar: el conductor tiene viajes programados.')
+    }
+    conductor.eliminado = true
+    guardar()
+    return new HttpResponse(null, { status: 204 })
+  }),
+
+  // ── Viajes ──
   http.get(`${API}/admin/viajes`, async ({ request }) => {
     await latencia()
     const admin = autenticarAdmin(request)
@@ -278,6 +432,31 @@ export const adminHandlers = [
       .sort((a, b) => a.salida.localeCompare(b.salida))
       .map(toViajeAdmin)
     return HttpResponse.json(lista)
+  }),
+
+  http.post(`${API}/admin/viajes/:id/cancelar`, async ({ request, params }) => {
+    await latencia()
+    const admin = autenticarAdmin(request)
+    if (admin instanceof Response) return admin
+    const viaje = db.viajes.find((v) => v.id === params.id)
+    if (!viaje) return error(404, 'NO_ENCONTRADO', 'El viaje no existe.')
+    if (estadoViaje(viaje) !== 'programado') {
+      return error(409, 'VIAJE_NO_CANCELABLE', 'Solo se pueden cancelar viajes que aún no han salido.')
+    }
+    viaje.cancelado = true
+    // La empresa cancela: las compras activas se cancelan con reembolso del 100 % (propuesta).
+    const ahora = dayjs().format()
+    for (const compra of db.compras.filter((c) => c.viajeId === viaje.id && c.estado === 'activa')) {
+      compra.estado = 'cancelada'
+      compra.canceladaEn = ahora
+      compra.reembolso = { porcentaje: 100, valor: compra.total }
+    }
+    for (const reserva of db.reservas.filter((r) => r.viajeId === viaje.id && r.estado === 'activa')) {
+      reserva.estado = 'liberada'
+    }
+    viaje.vendidas = []
+    guardar()
+    return HttpResponse.json(toViajeAdmin(viaje))
   }),
 
   http.post(`${API}/admin/viajes`, async ({ request }) => {
@@ -299,14 +478,18 @@ export const adminHandlers = [
     if (!ruta) return error(404, 'NO_ENCONTRADO', 'La ruta seleccionada no existe.')
     if (!ruta.activa) return error(400, 'DATOS_INVALIDOS', 'No se puede programar un viaje en una ruta inactiva.')
 
-    const bus = db.buses.find((b) => b.id === datos.busId)
+    const bus = db.buses.find((b) => b.id === datos.busId && !b.eliminado)
     if (!bus) return error(404, 'NO_ENCONTRADO', 'El bus seleccionado no existe.')
     if (bus.estado === 'mantenimiento') {
       return error(400, 'DATOS_INVALIDOS', 'El bus seleccionado está en mantenimiento.')
     }
+    if (bus.estado === 'inactivo') return error(400, 'DATOS_INVALIDOS', 'El bus seleccionado está inactivo.')
 
-    const conductor = db.conductores.find((c) => c.id === datos.conductorId)
+    const conductor = db.conductores.find((c) => c.id === datos.conductorId && !c.eliminado)
     if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor seleccionado no existe.')
+    if (conductor.inactivo || licenciaVencida(conductor)) {
+      return error(400, 'DATOS_INVALIDOS', 'El conductor seleccionado está inactivo o tiene la licencia vencida.')
+    }
 
     const salida = dayjs(`${datos.fecha}T${datos.hora}`)
     const llegada = salida.add(ruta.duracionMin, 'minute')
@@ -314,7 +497,7 @@ export const adminHandlers = [
       return error(400, 'DATOS_INVALIDOS', 'La fecha y hora de salida ya pasaron.')
     }
 
-    const cruceBus = db.viajes.find((v) => {
+    const cruceBus = viajesVigentes().find((v) => {
       if (v.busId !== bus.id) return false
       const iv = intervaloViaje(v)
       return seCruzan(iv.inicio, iv.fin, salida, llegada)
@@ -328,7 +511,7 @@ export const adminHandlers = [
       )
     }
 
-    const cruceConductor = db.viajes.find((v) => {
+    const cruceConductor = viajesVigentes().find((v) => {
       if (v.conductorId !== conductor.id) return false
       const iv = intervaloViaje(v)
       return seCruzan(iv.inicio, iv.fin, salida, llegada)

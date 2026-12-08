@@ -27,6 +27,21 @@ export interface ViajeDb {
   conductorId: string
   /** Sillas vendidas (no incluye reservas en curso) */
   vendidas: number[]
+  /** Admin v2: lo canceló la empresa */
+  cancelado?: boolean
+}
+
+/** Bus guardado: `estado` solo guarda lo que pone el admin (el resto se calcula). */
+export interface BusDb extends Omit<Bus, 'estado' | 'proximoViaje'> {
+  estado: 'disponible' | 'mantenimiento' | 'inactivo'
+  /** Admin v2: eliminado (se conserva para el historial de viajes) */
+  eliminado?: boolean
+}
+
+export interface ConductorDb extends Omit<Conductor, 'estado' | 'viajesHoy' | 'proximoViaje'> {
+  /** Admin v2: inactivo puesto por el admin */
+  inactivo?: boolean
+  eliminado?: boolean
 }
 
 export interface ReservaDb {
@@ -78,8 +93,8 @@ export interface DatosDb {
   generadaEl: string
   usuarios: UsuarioDb[]
   rutas: Ruta[]
-  buses: Bus[]
-  conductores: Omit<Conductor, 'estado' | 'viajesHoy'>[]
+  buses: BusDb[]
+  conductores: ConductorDb[]
   viajes: ViajeDb[]
   reservas: ReservaDb[]
   pagos: PagoDb[]

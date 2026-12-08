@@ -5,8 +5,9 @@ import { iniciales } from '@/lib/formato'
 import { Logo } from '../Logo'
 import { BotonEnlace } from '../BotonEnlace'
 import { Contenedor } from '../Contenedor'
+import { MenuMovil } from './MenuMovil'
 
-/** En "/" el encabezado es oscuro para fundirse con la portada; en el resto, blanco. */
+/** En "/" y en el panel admin el encabezado es oscuro (portada y menú lateral); en el resto, blanco. */
 const claseEnlace =
   (oscuro: boolean) =>
   ({ isActive }: { isActive: boolean }) =>
@@ -27,13 +28,17 @@ interface EncabezadoProps {
   anchoCompleto?: boolean
 }
 
-/** Encabezado común: cambia según haya sesión y según el rol. */
+/**
+ * Encabezado común: cambia según haya sesión y según el rol.
+ * Desde 768 px muestra los enlaces en la barra; en pantallas pequeñas, un menú desplegable (MenuMovil).
+ */
 export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
   const usuario = useSesionStore((s) => s.usuario)
   const cerrarSesion = useSesionStore((s) => s.cerrar)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const oscuro = useLocation().pathname === '/'
+  const { pathname } = useLocation()
+  const oscuro = pathname === '/' || pathname.startsWith('/admin')
   const enlace = claseEnlace(oscuro)
 
   const salir = () => {
@@ -43,9 +48,9 @@ export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
   }
 
   const contenido = (
-    <div className="flex h-[66px] items-center justify-between gap-4">
+    <div className="flex h-(--alto-barra) items-center justify-between gap-4">
       <Logo tono={oscuro ? 'claro' : 'oscuro'} />
-      <nav aria-label="Principal" className="flex h-full items-center gap-6">
+      <nav aria-label="Principal" className="hidden h-full items-center gap-5 md:flex lg:gap-6">
         <NavLink to="/" end className={enlace}>
           Buscar viajes
         </NavLink>
@@ -92,12 +97,20 @@ export function Encabezado({ anchoCompleto = false }: EncabezadoProps) {
           </>
         )}
       </nav>
+      <MenuMovil oscuro={oscuro} usuario={usuario} onSalir={salir} />
     </div>
   )
 
   return (
     <header
-      className={`no-imprimir sticky top-0 z-30 ${oscuro ? 'bg-oscuro' : 'border-b border-borde bg-white'}`}
+      // Barra fija arriba en todas las páginas (z-30): por encima del contenido y del menú del admin (z-20),
+      // por debajo de modales, paneles laterales y toasts (z-50).
+      // En el admin el borde es una sombra interior para que la barra mida exactamente --alto-barra.
+      className={`no-imprimir sticky top-0 z-30 ${
+        oscuro
+          ? `bg-oscuro ${anchoCompleto ? 'shadow-[inset_0_-1px_0_rgb(255_255_255/0.1)]' : ''}`
+          : 'border-b border-borde bg-white'
+      }`}
     >
       {anchoCompleto ? <div className="px-6 lg:px-[84px]">{contenido}</div> : <Contenedor>{contenido}</Contenedor>}
     </header>
