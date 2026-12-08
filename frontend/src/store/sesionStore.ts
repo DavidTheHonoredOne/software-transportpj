@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { queryClient } from '@/api/queryClient'
 import { limpiarContextoPagoPendiente } from '@/lib/pagoPendienteStorage'
 import { useCompraStore } from './compraStore'
 import type { SesionRespuesta, Usuario } from '@/types'
@@ -96,6 +97,7 @@ export const useSesionStore = create<SesionEstado>((set, get) => ({
   iniciar: ({ token, usuario }, recordar) => {
     const usuarioPrevio = get().usuario
     limpiarContextoPagoPendiente()
+    queryClient.clear()
     if (usuarioPrevio && usuarioPrevio.id !== usuario.id) {
       useCompraStore.getState().limpiar()
     }
@@ -124,6 +126,7 @@ export const useSesionStore = create<SesionEstado>((set, get) => ({
   cerrar: ({ voluntario = false } = {}) => {
     borrarSesionGuardada()
     limpiarContextoPagoPendiente()
+    queryClient.clear()
     useCompraStore.getState().limpiar()
     const enRutaProtegida =
       typeof window !== 'undefined' && esRutaProtegida(window.location.pathname)

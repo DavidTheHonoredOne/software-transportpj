@@ -1,12 +1,22 @@
 import { api } from './client'
-import type { Compra, Pago, PagoSolicitud, Reserva } from '@/types'
+import type {
+  CancelarPagoPendienteRespuesta,
+  Compra,
+  Pago,
+  PagoPendienteResumen,
+  PagoSolicitud,
+  Reserva,
+} from '@/types'
 
 export {
   CLAVE_PAGO_PSE_PENDIENTE,
+  extraerDetallePagoPendiente,
+  formatearCodigoCompra,
   guardarContextoPagoPendiente,
   leerContextoPagoPendiente,
   limpiarContextoPagoPendiente,
   tienePagoPendienteParaReserva,
+  urlRetomarPago,
   type ContextoPagoPsePendiente,
 } from '@/lib/pagoPendienteStorage'
 
@@ -24,6 +34,14 @@ export const compraApi = {
   pagar: (solicitud: PagoSolicitud) => api.post<Pago>('/pagos', solicitud).then((r) => r.data),
 
   obtenerPago: (pagoId: string) => api.get<Pago>(`/pagos/${pagoId}`).then((r) => r.data),
+
+  listarPagosPendientes: () =>
+    api.get<PagoPendienteResumen[]>('/pagos/pendientes').then((r) => r.data),
+
+  cancelarPagoPendiente: (idPago: string) =>
+    api
+      .post<CancelarPagoPendienteRespuesta>(`/pagos/${encodeURIComponent(idPago)}/cancelar-pendiente`)
+      .then((r) => r.data),
 
   obtenerCompra: (compraId: string) => api.get<Compra>(`/compras/${compraId}`).then((r) => r.data),
 }

@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { compraApi } from '@/api/compra'
 import { tiquetesApi } from '@/api/tiquetes'
+import { useSesionStore } from '@/store/sesionStore'
 import type { FiltroCompras } from '@/types'
 
 /** Claves compartidas con la confirmación de compra (['compras', id]). */
@@ -10,8 +12,27 @@ export const clavesCompras = {
   reembolso: (id: string) => ['compras', id, 'reembolso'] as const,
 }
 
-export const useCompras = (filtro: FiltroCompras) =>
-  useQuery({ queryKey: clavesCompras.lista(filtro), queryFn: () => tiquetesApi.listar(filtro) })
+export const clavePagosPendientes = ['pagos', 'pendientes'] as const
+export const clavePagosPendientesUsuario = (usuarioId: string | null) =>
+  ['pagos', 'pendientes', usuarioId] as const
+
+export const useCompras = (filtro: FiltroCompras, habilitado = true) =>
+  useQuery({
+    queryKey: clavesCompras.lista(filtro),
+    queryFn: () => tiquetesApi.listar(filtro),
+    enabled: habilitado,
+  })
+
+export const usePagosPendientes = () => {
+  const usuarioId = useSesionStore((s) => s.usuario?.id ?? null)
+  return useQuery({
+    queryKey: clavePagosPendientesUsuario(usuarioId),
+    queryFn: () => compraApi.listarPagosPendientes(),
+    enabled: usuarioId !== null,
+    staleTime: 0,
+    retry: false,
+  })
+}
 
 export const useCompra = (id: string) =>
   useQuery({ queryKey: clavesCompras.detalle(id), queryFn: () => tiquetesApi.obtener(id) })

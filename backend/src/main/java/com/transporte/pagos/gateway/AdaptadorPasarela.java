@@ -13,4 +13,8 @@ public interface AdaptadorPasarela {
     ResultadoPasarela consultarEstado(String refPasarela, OffsetDateTime creadoEn);
 
     ResultadoPasarela reembolsar(String refPasarelaOriginal, BigDecimal valor);
+
+    default void expirarIntento(String urlPasarela) {
+        // Best-effort opcional para pasarelas con preferencias externas persistentes.
+    }
 }
