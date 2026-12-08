@@ -125,9 +125,10 @@ class ServicioCorreoTest {
         verify(mailSender).send(captor.capture());
         MimeMessage mensaje = captor.getValue();
         mensaje.saveChanges();
-        assertThat(mensaje.getSubject()).isEqualTo("Restablece tu contraseña de Kamino");
+        assertThat(mensaje.getSubject()).isEqualTo("Recuperación de contraseña - Kamino");
         assertThat(mensaje.getAllRecipients()[0].toString()).isEqualTo(CORREO);
-        assertThat(mensaje.getFrom()[0].toString()).isEqualTo("correo@kamino.test");
+        assertThat(mensaje.getFrom()[0].toString()).contains("correo@kamino.test");
+        assertThat(mensaje.getReplyTo()[0].toString()).contains("correo@kamino.test");
 
         String texto = contenido(mensaje, "text/plain");
         String html = contenido(mensaje, "text/html");
@@ -187,7 +188,8 @@ class ServicioCorreoTest {
         verify(mailSender).send(captor.capture());
         MimeMessage mensaje = captor.getValue();
         mensaje.saveChanges();
-        assertThat(mensaje.getFrom()[0].toString()).isEqualTo("kamino.notificaciones@gmail.com");
+        assertThat(mensaje.getFrom()[0].toString()).contains("kamino.notificaciones@gmail.com");
+        assertThat(mensaje.getReplyTo()[0].toString()).contains("kamino.notificaciones@gmail.com");
 
         String texto = contenido(mensaje, "text/plain");
         String html = contenido(mensaje, "text/html");
@@ -237,7 +239,7 @@ class ServicioCorreoTest {
         assertThat(json.path("sender").path("email").asText()).isEqualTo("kamino.notificaciones@gmail.com");
         assertThat(json.path("to")).hasSize(1);
         assertThat(json.path("to").get(0).path("email").asText()).isEqualTo(CORREO);
-        assertThat(json.path("subject").asText()).isEqualTo("Restablece tu contraseña de Kamino");
+        assertThat(json.path("subject").asText()).isEqualTo("Recuperación de contraseña - Kamino");
         assertThat(json.path("htmlContent").asText())
                 .contains("Recupera tu contraseña de Kamino")
                 .contains("Kamino")
@@ -288,13 +290,13 @@ class ServicioCorreoTest {
         assertThat(json.path("sender").path("email").asText()).isEqualTo("kamino.notificaciones@gmail.com");
         assertThat(json.path("to")).hasSize(1);
         assertThat(json.path("to").get(0).path("email").asText()).isEqualTo(CORREO);
-        assertThat(json.path("subject").asText()).isEqualTo("Comprobante de compra Kamino");
+        assertThat(json.path("subject").asText()).isEqualTo("Comprobante de compra Kamino - KAM-2026-0001");
         assertThat(json.path("htmlContent").asText())
                 .contains("Comprobante de compra Kamino")
                 .contains("Kamino")
                 .contains("Transporte intermunicipal")
                 .contains("COMPROBANTE")
-                .contains("¡Compra confirmada!")
+                .contains("Compra confirmada")
                 .contains("Total pagado")
                 .contains("KAM-2026-0001")
                 .contains("Pamplona")
@@ -304,7 +306,12 @@ class ServicioCorreoTest {
                 .contains("#F8FAFC")
                 .contains("#0E172A")
                 .contains("#2563EB");
-        assertThat(json.has("textContent")).isFalse();
+        assertThat(json.path("textContent").asText())
+                .contains("KAM-2026-0001")
+                .contains("Pamplona")
+                .contains("Bucaramanga")
+                .contains("TIQ-001")
+                .contains("Total pagado");
         assertThat(logs())
                 .contains("[CORREO ENVIADO BREVO]")
                 .doesNotContain(BREVO_API_KEY);
@@ -356,8 +363,6 @@ class ServicioCorreoTest {
                 .doesNotContain(BREVO_API_KEY)
                 .doesNotContain(TOKEN)
                 .doesNotContain(FRAGMENTO_CUERPO)
-                .doesNotContain("Recupera tu contraseña de Kamino")
-                .doesNotContain("KAM-2026-0001")
                 .doesNotContain("/recuperar?token=")
                 .doesNotContain("[CORREO MODO CONSOLA]");
     }

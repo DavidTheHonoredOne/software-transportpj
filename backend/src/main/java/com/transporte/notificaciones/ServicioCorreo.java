@@ -110,7 +110,7 @@ public class ServicioCorreo {
     public void enviarRecuperacionContrasena(String correoDestino, String nombre, String token) {
         String enlace = frontendUrl + "/recuperar?token=" + token;
         String nombreMostrar = isBlank(nombre) ? "cliente" : nombre.trim();
-        String asunto = "Restablece tu contraseña de Kamino";
+        String asunto = "Recuperación de contraseña - Kamino";
         String textoPlano = construirRecuperacionTextoPlano(nombreMostrar, enlace);
         String cuerpoHtml = construirRecuperacionHtml(nombreMostrar, enlace);
         enviar(correoDestino, asunto, cuerpoHtml, true, textoPlano);
@@ -307,7 +307,39 @@ public class ServicioCorreo {
                 ? "cliente"
                 : comprobante.nombreComprador().trim();
         String cuerpo = construirComprobanteHtml(comprobante, nombre);
-        enviar(comprobante.correoDestino(), "Comprobante de compra Kamino", cuerpo, true);
+        String textoPlano = construirComprobanteTextoPlano(comprobante, nombre);
+        String codigo = isBlank(comprobante.codigoCompra()) ? "" : " - " + comprobante.codigoCompra().trim();
+        String asunto = "Comprobante de compra Kamino" + codigo;
+        enviar(comprobante.correoDestino(), asunto, cuerpo, true, textoPlano);
+    }
+
+    private String construirComprobanteTextoPlano(ComprobanteCompra comprobante, String nombre) {
+        StringBuilder texto = new StringBuilder();
+        texto.append("Hola ").append(nombre).append(",\n\n")
+                .append("Tu compra en Kamino fue confirmada.\n\n")
+                .append("Código de compra: ").append(valorOComodin(comprobante.codigoCompra())).append('\n')
+                .append("Ruta: ").append(valorOComodin(comprobante.origen()))
+                .append(" -> ").append(valorOComodin(comprobante.destino())).append('\n')
+                .append("Salida: ").append(valorOComodin(formatearFecha(comprobante.fechaSalida()))).append('\n')
+                .append("Total pagado: COP ").append(formatearPesos(comprobante.total())).append("\n\n")
+                .append("Pasajeros y tiquetes:\n");
+        if (comprobante.detalleTiquetes() == null || comprobante.detalleTiquetes().isEmpty()) {
+            texto.append("- Sin tiquetes asociados.\n");
+        } else {
+            for (String detalle : comprobante.detalleTiquetes()) {
+                String[] partes = separarDetalle(detalle);
+                String silla = valorOComodin(partes[0]);
+                String pasajero = valorOComodin(partes[1]);
+                String codigo = valorOComodin(partes[2]);
+                texto.append("- Silla ").append(silla)
+                        .append(" | Pasajero: ").append(pasajero)
+                        .append(" | Código: ").append(codigo)
+                        .append('\n');
+            }
+        }
+        texto.append("\nPresenta el código de tu tiquete al abordar. También puedes consultar tu compra desde tu cuenta en Kamino.\n\n")
+                .append("Equipo Kamino");
+        return texto.toString();
     }
 
     private String construirComprobanteHtml(ComprobanteCompra comprobante, String nombre) {
@@ -420,7 +452,7 @@ public class ServicioCorreo {
                                     </span>
                                     <h1 class="kamino-title" style="margin:14px 0 8px; font-size:26px; line-height:33px;
                                                 font-weight:800; color:#FFFFFF; letter-spacing:-0.6px;">
-                                      ¡Compra confirmada!
+                                      Compra confirmada
                                     </h1>
                                     <p style="margin:0; font-size:13px; line-height:20px; color:#CBD5E1;">
                                       Tu pago fue aprobado y tus tiquetes ya están listos.
@@ -581,9 +613,7 @@ public class ServicioCorreo {
                 MimeMessage mensaje = mailSender.createMimeMessage();
                 MimeMessageHelper helper = new MimeMessageHelper(
                         mensaje, true, StandardCharsets.UTF_8.name());
-                if (!remitente.isBlank()) {
-                    helper.setFrom(remitente);
-                }
+                configurarRemitente(helper);
                 helper.setTo(correoDestino.trim());
                 helper.setSubject(asunto);
                 if (textoPlano != null) {
@@ -594,9 +624,7 @@ public class ServicioCorreo {
                 mailSender.send(mensaje);
             } else {
                 SimpleMailMessage mensaje = new SimpleMailMessage();
-                if (!remitente.isBlank()) {
-                    mensaje.setFrom(remitente);
-                }
+                configurarRemitente(mensaje);
                 mensaje.setTo(correoDestino.trim());
                 mensaje.setSubject(asunto);
                 mensaje.setText(cuerpo);
@@ -625,6 +653,9 @@ public class ServicioCorreo {
 
             ArrayNode destinatarios = payload.putArray("to");
             destinatarios.addObject().put("email", correoDestino);
+            if (!isBlank(fromEmail)) {
+                payload.putObject("replyTo").put("email", fromEmail);
+            }
 
             payload.put("subject", asunto);
             if (html) {
@@ -665,6 +696,32 @@ public class ServicioCorreo {
                     asunto, correoDestino, ex.getClass().getSimpleName(),
                     sanitizarMensajeLog(ex.getMessage()));
         }
+    }
+
+    private void configurarRemitente(MimeMessageHelper helper) throws Exception {
+        String correo = isBlank(fromEmail) ? remitente : fromEmail;
+        if (isBlank(correo)) {
+            return;
+        }
+        if (!isBlank(fromName)) {
+            helper.setFrom(correo, fromName);
+        } else {
+            helper.setFrom(correo);
+        }
+        helper.setReplyTo(correo);
+    }
+
+    private void configurarRemitente(SimpleMailMessage mensaje) {
+        String correo = isBlank(fromEmail) ? remitente : fromEmail;
+        if (isBlank(correo)) {
+            return;
+        }
+        if (!isBlank(fromName)) {
+            mensaje.setFrom(fromName + " <" + correo + ">");
+        } else {
+            mensaje.setFrom(correo);
+        }
+        mensaje.setReplyTo(correo);
     }
 
     private boolean brevoConfigurado() {
@@ -771,6 +828,10 @@ public class ServicioCorreo {
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
                 .replace("'", "&#39;");
+    }
+
+    private static String valorOComodin(String valor) {
+        return isBlank(valor) ? "—" : valor.trim();
     }
 
     private static String formatearPesos(long valor) {
