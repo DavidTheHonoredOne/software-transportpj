@@ -181,7 +181,11 @@ class PagosPendientesIntegracionTest {
                     .andExpect(jsonPath("$[0].creadoEn").isString())
                     .andExpect(jsonPath("$[0].expiraEn").isString())
                     .andReturn();
-            assertThat(pendientesARes.getResponse().getContentAsString()).doesNotContain(pagoB1Id);
+            JsonNode pendientesAJson = objectMapper.readTree(pendientesARes.getResponse().getContentAsString());
+            assertThat(pendientesAJson).hasSize(1);
+            assertThat(pendientesAJson.findValuesAsText("idPago"))
+                    .containsExactly(pagoA1Id)
+                    .doesNotContain(pagoB1Id);
 
             // =========================================================================
             // 2. Rechazo 403 si otro usuario intenta cancelar un pago ajeno
