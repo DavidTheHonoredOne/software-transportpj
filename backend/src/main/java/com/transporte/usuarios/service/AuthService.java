@@ -15,6 +15,7 @@ import com.transporte.usuarios.dto.RecuperarRequest;
 import com.transporte.usuarios.dto.RecuperarResponse;
 import com.transporte.usuarios.dto.RegistroRequest;
 import com.transporte.usuarios.dto.RestablecerRequest;
+import com.transporte.usuarios.dto.ValidarTokenResponse;
 import com.transporte.usuarios.dto.SesionResponse;
 import com.transporte.usuarios.dto.UsuarioResponse;
 import com.transporte.usuarios.repository.TokenRecuperacionRepository;
@@ -229,6 +230,41 @@ public class AuthService {
         usuarioRepository.save(usuario);
         tokenRepository.save(registro);
         return crearSesion(usuario);
+    }
+
+    @Transactional(readOnly = true)
+    public ValidarTokenResponse validarTokenRecuperacion(String token) {
+        if (isBlank(token)) {
+            return new ValidarTokenResponse(
+                    false,
+                    "INVALIDO",
+                    "El enlace de recuperación no incluye un token válido."
+            );
+        }
+        String tokenLimpio = token.trim();
+        TokenRecuperacion registro = tokenRepository.findByToken(tokenLimpio).orElse(null);
+        if (registro == null) {
+            return new ValidarTokenResponse(
+                    false,
+                    "INVALIDO",
+                    "El enlace de recuperación no existe o es inválido."
+            );
+        }
+        if (Boolean.TRUE.equals(registro.getUsado())) {
+            return new ValidarTokenResponse(
+                    false,
+                    "USADO",
+                    "Este enlace ya fue utilizado. Solicita uno nuevo."
+            );
+        }
+        if (!registro.getExpiraEn().isAfter(FechaColombia.ahora())) {
+            return new ValidarTokenResponse(
+                    false,
+                    "EXPIRADO",
+                    "El enlace expiró. Solicita uno nuevo."
+            );
+        }
+        return new ValidarTokenResponse(true, "VALIDO", "El enlace es válido.");
     }
 
     private SesionResponse crearSesion(Usuario usuario) {

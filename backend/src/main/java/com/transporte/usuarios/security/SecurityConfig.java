@@ -92,7 +92,8 @@ public class SecurityConfig {
                                 "/auth/registro",
                                 "/auth/google",
                                 "/auth/recuperar",
-                                "/auth/restablecer"
+                                "/auth/restablecer",
+                                "/auth/recuperar/validar"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/health", "/ciudades", "/rutas", "/viajes/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")

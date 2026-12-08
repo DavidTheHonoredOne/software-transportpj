@@ -146,21 +146,19 @@ test.describe('Fase 2.1: Autenticación, registro, Google dev y recuperación de
     await expect(page).toHaveURL('/')
     await expect(page.getByRole('link', { name: 'Mis tiquetes' })).toBeVisible()
 
-    // Cerrar sesión y probar reutilización del mismo token -> 410 ENLACE_VENCIDO
+    // Cerrar sesión y probar reutilización del mismo token -> token inválido sin formulario
     await page.getByRole('button', { name: 'Salir' }).click()
     await page.goto(`/recuperar?token=${encodeURIComponent(tokenReal)}`)
 
-    const espera410 = page.waitForResponse(
-      (res) => res.url().includes('/api/auth/restablecer') && res.status() === 410,
-    )
-    await page.locator('#nueva').fill(`${nuevaContrasena}2`)
-    await page.locator('#confirmar-nueva').fill(`${nuevaContrasena}2`)
-    await page.getByRole('button', { name: 'Guardar y entrar' }).click()
+    // No se deben renderizar campos de contraseña; se muestra mensaje de error claro
+    await expect(page.getByRole('heading', { name: 'Crea tu nueva contraseña' })).not.toBeVisible()
+    await expect(page.locator('#nueva')).not.toBeVisible()
+    await expect(page.getByText(/ya fue utilizado|expiró|no existe o es inválido/i)).toBeVisible()
+    await expect(page.getByRole('button', { name: /Solicitar un nuevo enlace/i })).toBeVisible()
 
-    const res410 = await espera410
-    expect((await res410.json()).codigo).toBe('ENLACE_VENCIDO')
-    await expect(page.getByText(/El enlace venció o ya se usó/i)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Pedir un enlace nuevo' })).toBeVisible()
+    // Pedir un nuevo enlace vuelve al paso 1
+    await page.getByRole('button', { name: /Solicitar un nuevo enlace/i }).click()
+    await expect(page.getByLabel(/Correo electrónico/i)).toBeVisible()
     salud.verificarSinErrores()
   })
 })

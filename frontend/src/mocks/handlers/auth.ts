@@ -158,4 +158,39 @@ export const authHandlers = [
     guardar()
     return HttpResponse.json(sesion(usuario))
   }),
+
+  http.get(`${API}/auth/recuperar/validar`, async ({ request }) => {
+    await latencia()
+    const url = new URL(request.url)
+    const token = url.searchParams.get('token')
+    if (!token) {
+      return HttpResponse.json(
+        { valido: false, motivo: 'INVALIDO', mensaje: 'No se proporcionó un token de recuperación.' },
+        { status: 200 },
+      )
+    }
+    const registro = db.tokensRecuperacion.find((t) => t.token === token)
+    if (!registro) {
+      return HttpResponse.json(
+        { valido: false, motivo: 'INVALIDO', mensaje: 'El enlace de recuperación no existe o es inválido.' },
+        { status: 200 },
+      )
+    }
+    if (registro.usado) {
+      return HttpResponse.json(
+        { valido: false, motivo: 'USADO', mensaje: 'Este enlace ya fue utilizado. Solicita uno nuevo.' },
+        { status: 200 },
+      )
+    }
+    if (dayjs(registro.expiraEn).isBefore(dayjs())) {
+      return HttpResponse.json(
+        { valido: false, motivo: 'EXPIRADO', mensaje: 'El enlace expiró. Solicita uno nuevo.' },
+        { status: 200 },
+      )
+    }
+    return HttpResponse.json(
+      { valido: true, motivo: 'VALIDO', mensaje: 'El enlace es válido.' },
+      { status: 200 },
+    )
+  }),
 ]

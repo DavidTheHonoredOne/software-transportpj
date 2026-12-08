@@ -7,11 +7,13 @@ import com.transporte.usuarios.dto.RecuperarResponse;
 import com.transporte.usuarios.dto.RegistroRequest;
 import com.transporte.usuarios.dto.RestablecerRequest;
 import com.transporte.usuarios.dto.SesionResponse;
+import com.transporte.usuarios.dto.ValidarTokenResponse;
 import com.transporte.usuarios.dto.UsuarioResponse;
 import com.transporte.usuarios.security.UsuarioAutenticado;
 import com.transporte.usuarios.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -58,5 +60,10 @@ public class AuthController {
     @PostMapping("/restablecer")
     public SesionResponse restablecer(@Valid @RequestBody RestablecerRequest request) {
         return authService.restablecerContrasena(request);
+    }
+
+    @GetMapping("/recuperar/validar")
+    public ResponseEntity<ValidarTokenResponse> validar(@RequestParam String token) {
+        return ResponseEntity.ok(authService.validarTokenRecuperacion(token));
     }
 }

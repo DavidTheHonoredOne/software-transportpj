@@ -43,3 +43,9 @@ export interface RestablecerDatos {
   token: string
   contrasena: string
 }
+
+export interface ValidarTokenRespuesta {
+  valido: boolean
+  motivo: 'VALIDO' | 'USADO' | 'EXPIRADO' | 'INVALIDO'
+  mensaje: string
+}
