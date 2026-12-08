@@ -4,6 +4,8 @@ import { enBogota } from '@/lib/fechas'
 import type {
   BusDatos,
   ConductorDatos,
+  EstadoBusManual,
+  EstadoConductorManual,
   DetallesCruce,
   ProgramarViajeDatos,
   RutaDatos,
@@ -101,6 +103,65 @@ export function useProgramarViaje() {
       void qc.invalidateQueries({ queryKey: ['disponibilidad'] })
     },
   })
+}
+
+// ── Admin v2 (endpoints pendientes de backend) ──
+
+function useInvalidarFlota() {
+  const qc = useQueryClient()
+  return () => {
+    void qc.invalidateQueries({ queryKey: adminKeys.buses })
+    void qc.invalidateQueries({ queryKey: adminKeys.conductores })
+    void qc.invalidateQueries({ queryKey: ['admin', 'viajes'] })
+  }
+}
+
+export function useCancelarViaje() {
+  const qc = useQueryClient()
+  const invalidar = useInvalidarFlota()
+  return useMutation({
+    mutationFn: (id: string) => adminApi.cancelarViaje(id),
+    onSuccess: () => {
+      invalidar()
+      void qc.invalidateQueries({ queryKey: ['viajes'] })
+      void qc.invalidateQueries({ queryKey: ['disponibilidad'] })
+    },
+  })
+}
+
+export function useCambiarEstadoBus() {
+  const invalidar = useInvalidarFlota()
+  return useMutation({
+    mutationFn: ({ id, estado }: { id: string; estado: EstadoBusManual }) => adminApi.cambiarEstadoBus(id, estado),
+    onSuccess: invalidar,
+  })
+}
+
+export function useEliminarBus() {
+  const invalidar = useInvalidarFlota()
+  return useMutation({ mutationFn: (id: string) => adminApi.eliminarBus(id), onSuccess: invalidar })
+}
+
+export function useActualizarConductor() {
+  const invalidar = useInvalidarFlota()
+  return useMutation({
+    mutationFn: ({ id, datos }: { id: string; datos: ConductorDatos }) => adminApi.actualizarConductor(id, datos),
+    onSuccess: invalidar,
+  })
+}
+
+export function useCambiarEstadoConductor() {
+  const invalidar = useInvalidarFlota()
+  return useMutation({
+    mutationFn: ({ id, estado }: { id: string; estado: EstadoConductorManual }) =>
+      adminApi.cambiarEstadoConductor(id, estado),
+    onSuccess: invalidar,
+  })
+}
+
+export function useEliminarConductor() {
+  const invalidar = useInvalidarFlota()
+  return useMutation({ mutationFn: (id: string) => adminApi.eliminarConductor(id), onSuccess: invalidar })
 }
 
 /** Convierte "h:mm" (ej. "2:15") o minutos enteros ("135") a minutos positivos. */

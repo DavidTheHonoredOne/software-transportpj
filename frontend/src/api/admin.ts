@@ -4,6 +4,8 @@ import type {
   BusDatos,
   Conductor,
   ConductorDatos,
+  EstadoBusManual,
+  EstadoConductorManual,
   ProgramarViajeDatos,
   Ruta,
   RutaDatos,
@@ -31,4 +33,20 @@ export const adminApi = {
 
   programarViaje: (datos: ProgramarViajeDatos) =>
     api.post<ViajeAdmin>('/admin/viajes', datos).then((r) => r.data),
+
+  // ── Propuesta Admin v2 (pendiente backend; ver docs/api.md) ──
+  cancelarViaje: (id: string) => api.post<ViajeAdmin>(`/admin/viajes/${id}/cancelar`).then((r) => r.data),
+
+  cambiarEstadoBus: (id: string, estado: EstadoBusManual) =>
+    api.patch<Bus>(`/admin/buses/${id}/estado`, { estado }).then((r) => r.data),
+
+  eliminarBus: (id: string) => api.delete(`/admin/buses/${id}`).then(() => undefined),
+
+  actualizarConductor: (id: string, datos: ConductorDatos) =>
+    api.put<Conductor>(`/admin/conductores/${id}`, datos).then((r) => r.data),
+
+  cambiarEstadoConductor: (id: string, estado: EstadoConductorManual) =>
+    api.patch<Conductor>(`/admin/conductores/${id}/estado`, { estado }).then((r) => r.data),
+
+  eliminarConductor: (id: string) => api.delete(`/admin/conductores/${id}`).then(() => undefined),
 }

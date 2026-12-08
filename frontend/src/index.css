@@ -29,6 +29,10 @@
 }
 
 @layer base {
+  :root {
+    /* Alto de la barra superior fija: lo usan el encabezado y el menú del admin (sticky debajo de ella). */
+    --alto-barra: 66px;
+  }
   html {
     @apply bg-fondo text-oscuro antialiased;
   }

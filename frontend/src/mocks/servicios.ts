@@ -60,6 +60,7 @@ export function viajesDelDia(origen: string, destino: string, fecha: string): Vi
     .filter(
       (v) =>
         rutasIds.includes(v.rutaId) &&
+        !v.cancelado &&
         dayjs(v.salida).format('YYYY-MM-DD') === fecha &&
         dayjs(v.salida).isAfter(ahora),
     )

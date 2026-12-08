@@ -263,7 +263,8 @@ RutaDatos = Omit<Ruta, 'id'>
 - `POST /admin/buses` recibe `{ numero: string, placa: string, capacidad: number }` → 201 `Bus`
   (409 `BUS_DUPLICADO`)
 - `GET /admin/conductores` → `Conductor[]`
-- `POST /admin/conductores` recibe `{ nombres, apellidos, licencia }` → 201 `Conductor`
+- `POST /admin/conductores` recibe `{ nombres, apellidos, licencia, documento?, telefono? }` → 201 `Conductor`
+  (`documento` y `telefono` son opcionales; el backend ya los recibe)
 
 ```ts
 Bus = { id: string, numero: string, placa: string, capacidad: number,
@@ -290,3 +291,80 @@ Conductor = { id: string, nombres: string, apellidos: string, licencia: string,
                   busesLibres: { id, numero }[], conductoresLibres: { id, nombre }[] }
       ```
       Hay cruce si los intervalos `[salida, llegada)` se solapan para el mismo bus o el mismo conductor.
+
+---
+
+## 6. Propuesta Admin v2 (pendiente backend)
+
+Propuesta del frontend para el rediseño del panel admin. **No cambia nada de lo anterior**: los
+campos nuevos son opcionales en las respuestas actuales y los endpoints son nuevos. Ya están
+implementados en `src/mocks/` (`VITE_USE_MOCKS=true`). Qué acciones muestra el panel lo decide
+`capacidadesAdmin` en `frontend/src/config.ts`: con mocks están todas activas y con el backend
+real, apagadas (la interfaz no las muestra ni llama a esos endpoints). Cuando backend implemente
+una, se cambia a `true` en ese archivo. Las columnas, filtros y tarjetas cuyo dato no llega en
+las respuestas se ocultan.
+
+### Campos nuevos en respuestas existentes (opcionales)
+
+```ts
+// GET /admin/viajes?fecha=  →  ViajeAdmin + :
+{ estado: 'programado' | 'en_curso' | 'finalizado' | 'cancelado',
+  busPlaca: string, capacidad: number, sillasVendidas: number }
+// Incluye los viajes cancelados del día. Si `estado` no llega, el frontend lo calcula por la hora.
+
+ProximoViaje = { viajeId: string, salida: string /* ISO */, origen: string, destino: string }
+
+// GET /admin/buses  →  Bus con:
+{ estado: 'disponible' | 'con_viaje' | 'en_viaje' | 'mantenimiento' | 'inactivo',
+  proximoViaje: ProximoViaje | null }
+
+// GET /admin/conductores  →  Conductor con:
+{ estado: 'disponible' | 'con_viaje' | 'en_viaje' | 'inactivo',
+  documento: string, telefono: string,   // los mismos que ya recibe el POST
+  proximoViaje: ProximoViaje | null }
+```
+
+Reglas de estado:
+- `en_viaje`: tiene un viaje que está rodando ahora. `con_viaje`: tiene un viaje que sale hoy y
+  aún no ha salido. `disponible`: ninguno de los anteriores. Los calcula el sistema.
+- `mantenimiento` (solo buses) e `inactivo` los pone el admin.
+- Un bus en `mantenimiento` o `inactivo`, o un conductor `inactivo`, no se puede asignar a un
+  viaje (400) ni aparece en `busesLibres` / `conductoresLibres` del 409 de cruce.
+
+### Validaciones nuevas al crear
+- `POST /admin/buses`: `placa` con formato `ABC-123` (3 letras + 3 números) y `capacidad` de
+  1 a 100 sillas. El número interno y la placa siguen siendo únicos (409 `BUS_DUPLICADO`).
+- `POST /admin/conductores`: `licencia` es una categoría `C1 | C2 | C3`. El frontend envía la
+  cédula en `documento` (solo números, de 6 a 10) y el celular en `telefono` (10 dígitos). Se
+  propone que `documento` sea único (409 `CONDUCTOR_DUPLICADO`); hoy solo lo validan los mocks.
+
+### Endpoints nuevos 🔒 (solo rol `admin`)
+
+| Método y ruta | Recibe | Devuelve | Errores |
+|---|---|---|---|
+| `POST /admin/viajes/:id/cancelar` | — | 200 `ViajeAdmin` con `estado: 'cancelado'` | 404, 409 `VIAJE_NO_CANCELABLE` (ya salió o ya estaba cancelado) |
+| `PATCH /admin/buses/:id/estado` | `{ estado: 'disponible' \| 'mantenimiento' \| 'inactivo' }` | 200 `Bus` | 400, 404, 409 `BUS_CON_VIAJES` |
+| `DELETE /admin/buses/:id` | — | 204 | 404, 409 `BUS_CON_VIAJES` |
+| `PUT /admin/conductores/:id` | `ConductorDatos` (igual que al crear) | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_DUPLICADO` |
+| `PATCH /admin/conductores/:id/estado` | `{ estado: 'disponible' \| 'inactivo' }` | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_CON_VIAJES` |
+| `DELETE /admin/conductores/:id` | — | 204 | 404, 409 `CONDUCTOR_CON_VIAJES` |
+
+- `BUS_CON_VIAJES` / `CONDUCTOR_CON_VIAJES`: tiene viajes programados que aún no salen; no se
+  puede eliminar, desactivar ni (bus) enviar a mantenimiento.
+- Al cancelar un viaje (propuesta, a confirmar con negocio): sus compras activas quedan
+  `cancelada` con reembolso del 100 %, las reservas activas se liberan y el viaje deja de
+  aparecer en `GET /viajes`.
+- Eliminar puede ser un borrado lógico para conservar el historial de viajes.
+
+### Nuevos códigos de error
+
+| HTTP | `codigo` | Cuándo |
+|------|----------|--------|
+| 409 | `VIAJE_NO_CANCELABLE` | El viaje ya salió o ya estaba cancelado. |
+| 409 | `BUS_CON_VIAJES` | El bus tiene viajes programados. |
+| 409 | `CONDUCTOR_CON_VIAJES` | El conductor tiene viajes programados. |
+| 409 | `CONDUCTOR_DUPLICADO` | Ya existe un conductor con ese documento (cédula). |
+
+### Mapa de sillas con capacidad impar (solo presentación)
+Si la capacidad es impar, la silla 1 va sola en la primera fila, a la derecha (junto a la puerta),
+y el resto sigue en filas 2 + 2 (2–3 a la izquierda, 4–5 a la derecha…). No cambia la numeración.

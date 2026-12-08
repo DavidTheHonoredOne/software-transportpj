@@ -1,6 +1,6 @@
 import dayjs, { type Dayjs } from 'dayjs'
-import type { Bus, Ruta } from '@/types'
-import type { CompraDb, DatosDb, UsuarioDb, ViajeDb } from './modelo'
+import type { Ruta } from '@/types'
+import type { BusDb, CompraDb, ConductorDb, DatosDb, UsuarioDb, ViajeDb } from './modelo'
 
 /** Silla que SIEMPRE responde 409 al reservar (prueba de "silla ocupada"). */
 export const SILLA_SIEMPRE_OCUPADA = 11
@@ -53,13 +53,13 @@ const horarios: Record<string, string[]> = {
 
 const numerosBus = ['214', '131', '097', '108', '152', '063', '175', '220', '089', '301', '256', '118']
 
-const buses: Bus[] = numerosBus.map((numero, i) => ({
+const buses: BusDb[] = numerosBus.map((numero, i) => ({
   id: `b-${numero}`,
   numero,
   placa: `${['TPK', 'SXM', 'WFN', 'UVR'][i % 4]}-${numero}`,
   capacidad: CAPACIDAD,
   distribucion: '2+2',
-  estado: numero === '108' ? 'mantenimiento' : 'disponible',
+  estado: numero === '108' ? 'mantenimiento' : numero === '301' ? 'inactivo' : 'disponible',
 }))
 
 const nombresConductores = [
@@ -77,12 +77,18 @@ const nombresConductores = [
   ['Nubia', 'Rincón'],
 ]
 
-const conductores = nombresConductores.map(([nombres, apellidos], i) => ({
+const conductores: ConductorDb[] = nombresConductores.map(([nombres, apellidos], i) => ({
   id: `c-${i + 1}`,
   nombres,
   apellidos,
-  licencia: 'C2',
+  licencia: i === 1 ? 'C3' : 'C2',
+  documento: `${1090123456 + i * 1111}`,
+  telefono: `31${i % 10}55501${String(i + 1).padStart(2, '0')}`,
+  // Nubia Rincón: inactiva (estado manual que pone el admin)
+  ...(i === 11 ? { inactivo: true } : {}),
 }))
+
+const conductorActivo = (c: ConductorDb) => !c.inactivo
 
 /** Número pseudoaleatorio estable a partir de un texto (los datos no cambian entre recargas). */
 function hash(texto: string): number {
@@ -134,14 +140,15 @@ function crearPlanificador() {
 
   return (salida: Dayjs, duracionMin: number, desplazamiento: number) => {
     const intervalo = { inicio: salida, fin: salida.add(duracionMin, 'minute') }
-    const disponibles = buses.filter((b) => b.estado !== 'mantenimiento')
+    const disponibles = buses.filter((b) => b.estado === 'disponible')
+    const habilitados = conductores.filter(conductorActivo)
     const n = disponibles.length
     const bus = Array.from({ length: n }, (_, k) => disponibles[(k + desplazamiento) % n]).find((b) =>
       libre(agendaBus, b.id, intervalo),
     )
     const conductor = Array.from(
-      { length: conductores.length },
-      (_, k) => conductores[(k + desplazamiento) % conductores.length],
+      { length: habilitados.length },
+      (_, k) => habilitados[(k + desplazamiento) % habilitados.length],
     ).find((c) => libre(agendaConductor, c.id, intervalo))
     if (!bus || !conductor) return null
     ocupar(agendaBus, bus.id, intervalo)

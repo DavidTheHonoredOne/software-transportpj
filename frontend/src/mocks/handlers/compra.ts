@@ -77,6 +77,7 @@ export const compraHandlers = [
     const { viajeId, sillas } = (await request.json()) as { viajeId: string; sillas: number[] }
     const viaje = db.viajes.find((v) => v.id === viajeId)
     if (!viaje) return error(404, 'NO_ENCONTRADO', 'Este viaje no existe.')
+    if (viaje.cancelado) return error(400, 'DATOS_INVALIDOS', 'Este viaje fue cancelado por la empresa.')
     if (dayjs(viaje.salida).isBefore(dayjs())) return error(400, 'DATOS_INVALIDOS', 'Este viaje ya salió.')
     const bus = db.buses.find((b) => b.id === viaje.busId)!
     const invalido = validarSillas(sillas, bus.capacidad)

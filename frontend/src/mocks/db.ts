@@ -3,7 +3,7 @@ import type { DatosDb } from './modelo'
 import { crearSemilla } from './semilla'
 
 const CLAVE = 'kamino.mocks.db'
-const VERSION = 3
+const VERSION = 5
 
 interface Guardado {
   version: number
