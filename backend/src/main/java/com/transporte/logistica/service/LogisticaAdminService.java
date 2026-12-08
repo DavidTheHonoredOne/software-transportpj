@@ -13,6 +13,7 @@ import com.transporte.logistica.domain.Terminal;
 import com.transporte.logistica.domain.Viaje;
 import com.transporte.logistica.dto.BusRequest;
 import com.transporte.logistica.dto.BusResponse;
+import com.transporte.logistica.dto.CambiarEstadoRequest;
 import com.transporte.logistica.dto.ConductorRequest;
 import com.transporte.logistica.dto.ConductorResponse;
 import com.transporte.logistica.dto.ProgramarViajeRequest;
@@ -28,6 +29,7 @@ import com.transporte.logistica.repository.ViajeRepository;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -41,6 +43,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LogisticaAdminService {
+
+    private static final DateTimeFormatter HORA_FIN_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter FECHA_HORA_FIN_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final TerminalRepository terminalRepository;
     private final RutaRepository rutaRepository;
@@ -169,6 +174,39 @@ public class LogisticaAdminService {
         return toBusResponse(guardado, false);
     }
 
+    @Transactional
+    public BusResponse cambiarEstadoBus(String idTexto, CambiarEstadoRequest req) {
+        EstadoBus nuevoEstado = parsearEstadoBusSolicitado(req);
+        Integer idBus = parsearId(idTexto, "El bus no existe.");
+
+        Bus bus = busRepository.findByIdForUpdate(idBus)
+                .orElseThrow(() -> ApiException.notFound("El bus no existe."));
+
+        OffsetDateTime ahora = FechaColombia.ahora();
+        if (bus.getEstado() == nuevoEstado) {
+            boolean enViajeAhora = nuevoEstado == EstadoBus.DISPONIBLE
+                    && tieneViajeEnCurso(viajeRepository.findNoCanceladosPorBusConRuta(idBus, EstadoViaje.CANCELADO), ahora);
+            return toBusResponse(bus, enViajeAhora);
+        }
+
+        if (nuevoEstado != EstadoBus.DISPONIBLE) {
+            List<Viaje> viajes = viajeRepository.findNoCanceladosPorBusConRuta(idBus, EstadoViaje.CANCELADO);
+            validarSinViajesActivosNiProgramados(
+                    viajes,
+                    ahora,
+                    "El bus",
+                    "BUS_EN_RUTA",
+                    "BUS_CON_VIAJES_PROGRAMADOS"
+            );
+        }
+
+        bus.setEstado(nuevoEstado);
+        Bus guardado = busRepository.save(bus);
+        boolean enViajeAhora = nuevoEstado == EstadoBus.DISPONIBLE
+                && tieneViajeEnCurso(viajeRepository.findNoCanceladosPorBusConRuta(idBus, EstadoViaje.CANCELADO), ahora);
+        return toBusResponse(guardado, enViajeAhora);
+    }
+
     @Transactional(readOnly = true)
     public List<ConductorResponse> listarConductores() {
         OffsetDateTime ahora = FechaColombia.ahora();
@@ -190,12 +228,9 @@ public class LogisticaAdminService {
                 ));
 
         return conductorRepository.findAllByOrderByIdConductorAsc().stream()
-                .map(c -> new ConductorResponse(
-                        String.valueOf(c.getIdConductor()),
-                        c.getNombres(),
-                        c.getApellidos(),
-                        c.getNumeroLicencia(),
-                        conductoresEnViaje.contains(c.getIdConductor()) ? "en_viaje" : "disponible",
+                .map(c -> toConductorResponse(
+                        c,
+                        conductoresEnViaje.contains(c.getIdConductor()),
                         viajesHoyPorConductor.getOrDefault(c.getIdConductor(), 0L).intValue()
                 ))
                 .toList();
@@ -235,14 +270,38 @@ public class LogisticaAdminService {
         conductor.setEstado(Boolean.TRUE);
 
         Conductor guardado = conductorRepository.save(conductor);
-        return new ConductorResponse(
-                String.valueOf(guardado.getIdConductor()),
-                guardado.getNombres(),
-                guardado.getApellidos(),
-                guardado.getNumeroLicencia(),
-                "disponible",
-                0
-        );
+        return toConductorResponse(guardado, false, 0);
+    }
+
+    @Transactional
+    public ConductorResponse cambiarEstadoConductor(String idTexto, CambiarEstadoRequest req) {
+        boolean nuevoActivo = parsearEstadoConductorSolicitado(req);
+        Integer idConductor = parsearId(idTexto, "El conductor no existe.");
+
+        Conductor conductor = conductorRepository.findByIdForUpdate(idConductor)
+                .orElseThrow(() -> ApiException.notFound("El conductor no existe."));
+
+        OffsetDateTime ahora = FechaColombia.ahora();
+        List<Viaje> viajes = viajeRepository.findNoCanceladosPorConductorConRuta(idConductor, EstadoViaje.CANCELADO);
+        boolean activoActual = Boolean.TRUE.equals(conductor.getEstado());
+
+        if (activoActual != nuevoActivo) {
+            if (!nuevoActivo) {
+                validarSinViajesActivosNiProgramados(
+                        viajes,
+                        ahora,
+                        "El conductor",
+                        "CONDUCTOR_EN_RUTA",
+                        "CONDUCTOR_CON_VIAJES_PROGRAMADOS"
+                );
+            }
+            conductor.setEstado(nuevoActivo);
+            conductor = conductorRepository.save(conductor);
+        }
+
+        boolean enViajeAhora = nuevoActivo && tieneViajeEnCurso(viajes, ahora);
+        int viajesHoy = contarViajesDelDia(viajes, FechaColombia.hoy());
+        return toConductorResponse(conductor, enViajeAhora, viajesHoy);
     }
 
     @Transactional(readOnly = true)
@@ -287,19 +346,23 @@ public class LogisticaAdminService {
 
         Ruta ruta = rutaRepository.findWithTerminalsByIdRuta(idRuta)
                 .orElseThrow(() -> ApiException.notFound("La ruta seleccionada no existe."));
-        Bus bus = busRepository.findById(idBus)
+        // Bloqueo pesimista en orden determinista (Bus -> Conductor) para evitar deadlocks.
+        Bus bus = busRepository.findByIdForUpdate(idBus)
                 .orElseThrow(() -> ApiException.notFound("El bus seleccionado no existe."));
-        Conductor conductor = conductorRepository.findById(idConductor)
+        Conductor conductor = conductorRepository.findByIdForUpdate(idConductor)
                 .orElseThrow(() -> ApiException.notFound("El conductor seleccionado no existe."));
 
         if (!Boolean.TRUE.equals(ruta.getActiva())) {
             throw ApiException.badRequest("No se puede programar un viaje en una ruta inactiva.");
         }
-        if (bus.getEstado() == EstadoBus.MANTENIMIENTO || bus.getEstado() == EstadoBus.INACTIVO) {
+        if (bus.getEstado() == EstadoBus.MANTENIMIENTO) {
             throw ApiException.badRequest("El bus seleccionado está en mantenimiento.");
         }
+        if (bus.getEstado() == EstadoBus.INACTIVO) {
+            throw ApiException.badRequest("El bus seleccionado está inactivo.");
+        }
         if (!Boolean.TRUE.equals(conductor.getEstado())) {
-            throw ApiException.badRequest("El conductor seleccionado no está activo.");
+            throw ApiException.badRequest("El conductor seleccionado está inactivo.");
         }
 
         OffsetDateTime salida = FechaColombia.enBogota(fecha, hora);
@@ -434,10 +497,127 @@ public class LogisticaAdminService {
                 });
     }
 
+    private static EstadoBus parsearEstadoBusSolicitado(CambiarEstadoRequest req) {
+        String estadoNormalizado = normalizarEstadoSolicitado(req);
+        return switch (estadoNormalizado) {
+            case "DISPONIBLE" -> EstadoBus.DISPONIBLE;
+            case "MANTENIMIENTO" -> EstadoBus.MANTENIMIENTO;
+            case "INACTIVO" -> EstadoBus.INACTIVO;
+            default -> throw ApiException.badRequest(
+                    "El estado del bus debe ser disponible, mantenimiento o inactivo.",
+                    Map.of("estado", "El estado del bus debe ser disponible, mantenimiento o inactivo.")
+            );
+        };
+    }
+
+    private static boolean parsearEstadoConductorSolicitado(CambiarEstadoRequest req) {
+        String estadoNormalizado = normalizarEstadoSolicitado(req);
+        return switch (estadoNormalizado) {
+            case "DISPONIBLE" -> true;
+            case "INACTIVO" -> false;
+            default -> throw ApiException.badRequest(
+                    "El estado del conductor debe ser disponible o inactivo.",
+                    Map.of("estado", "El estado del conductor debe ser disponible o inactivo.")
+            );
+        };
+    }
+
+    private static String normalizarEstadoSolicitado(CambiarEstadoRequest req) {
+        if (req == null || isBlank(req.estado())) {
+            throw ApiException.badRequest(
+                    "Indica el nuevo estado.",
+                    Map.of("estado", "Indica el nuevo estado.")
+            );
+        }
+        return req.estado().trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static void validarSinViajesActivosNiProgramados(
+            List<Viaje> viajesNoCancelados,
+            OffsetDateTime ahora,
+            String sujeto,
+            String codigoEnRuta,
+            String codigoProgramados
+    ) {
+        Viaje viajeEnRuta = null;
+        OffsetDateTime finViajeEnRuta = null;
+        int viajesProgramados = 0;
+
+        for (Viaje viaje : viajesNoCancelados) {
+            OffsetDateTime salida = viaje.getFechaSalida();
+            OffsetDateTime finReal = calcularFechaFinReal(viaje);
+            if (!salida.isAfter(ahora) && finReal.isAfter(ahora)) {
+                if (viajeEnRuta == null || finReal.isAfter(finViajeEnRuta)) {
+                    viajeEnRuta = viaje;
+                    finViajeEnRuta = finReal;
+                }
+            } else if (salida.isAfter(ahora)) {
+                viajesProgramados++;
+            }
+        }
+
+        if (viajeEnRuta != null) {
+            String horaFinTexto = formatearHoraFin(finViajeEnRuta, ahora);
+            throw ApiException.conflict(
+                    codigoEnRuta,
+                    sujeto + " está en ruta en este momento y finaliza " + horaFinTexto + ".",
+                    Map.of(
+                            "viajeId", String.valueOf(viajeEnRuta.getIdViaje()),
+                            "finalizaEn", FechaColombia.toIso(finViajeEnRuta)
+                    )
+            );
+        }
+
+        if (viajesProgramados > 0) {
+            String plural = viajesProgramados == 1
+                    ? "1 viaje programado pendiente."
+                    : viajesProgramados + " viajes programados pendientes.";
+            throw ApiException.conflict(
+                    codigoProgramados,
+                    sujeto + " tiene " + plural,
+                    Map.of("viajesProgramados", viajesProgramados)
+            );
+        }
+    }
+
+    private static boolean tieneViajeEnCurso(List<Viaje> viajesNoCancelados, OffsetDateTime ahora) {
+        return viajesNoCancelados.stream()
+                .anyMatch(v -> !v.getFechaSalida().isAfter(ahora) && calcularFechaFinReal(v).isAfter(ahora));
+    }
+
+    private static int contarViajesDelDia(List<Viaje> viajesNoCancelados, LocalDate fecha) {
+        OffsetDateTime inicio = FechaColombia.inicioDelDia(fecha);
+        OffsetDateTime fin = FechaColombia.finDelDia(fecha);
+        return (int) viajesNoCancelados.stream()
+                .filter(v -> !v.getFechaSalida().isBefore(inicio) && v.getFechaSalida().isBefore(fin))
+                .count();
+    }
+
+    private static OffsetDateTime calcularFechaFinReal(Viaje viaje) {
+        if (viaje.getFechaLlegada() != null) {
+            return viaje.getFechaLlegada();
+        }
+        Integer duracionMinutos = viaje.getRuta() != null ? viaje.getRuta().getDuracion() : null;
+        if (duracionMinutos != null && duracionMinutos > 0) {
+            return viaje.getFechaSalida().plusMinutes(duracionMinutos);
+        }
+        return viaje.getFechaSalida();
+    }
+
+    private static String formatearHoraFin(OffsetDateTime finReal, OffsetDateTime ahora) {
+        var finEnBogota = finReal.atZoneSameInstant(FechaColombia.ZONE_BOGOTA);
+        if (FechaColombia.aFechaLocal(finReal).equals(FechaColombia.aFechaLocal(ahora))) {
+            return "a las " + finEnBogota.format(HORA_FIN_FORMATTER);
+        }
+        return "el " + finEnBogota.format(FECHA_HORA_FIN_FORMATTER);
+    }
+
     private static BusResponse toBusResponse(Bus bus, boolean enViajeAhora) {
         String estadoTexto;
-        if (bus.getEstado() == EstadoBus.MANTENIMIENTO || bus.getEstado() == EstadoBus.INACTIVO) {
+        if (bus.getEstado() == EstadoBus.MANTENIMIENTO) {
             estadoTexto = "mantenimiento";
+        } else if (bus.getEstado() == EstadoBus.INACTIVO) {
+            estadoTexto = "inactivo";
         } else if (enViajeAhora || bus.getEstado() == EstadoBus.EN_VIAJE) {
             estadoTexto = "en_viaje";
         } else {
@@ -450,6 +630,29 @@ public class LogisticaAdminService {
                 bus.getCapacidad(),
                 bus.getDistribucion(),
                 estadoTexto
+        );
+    }
+
+    private static ConductorResponse toConductorResponse(
+            Conductor conductor,
+            boolean enViajeAhora,
+            int viajesHoy
+    ) {
+        String estadoTexto;
+        if (!Boolean.TRUE.equals(conductor.getEstado())) {
+            estadoTexto = "inactivo";
+        } else if (enViajeAhora) {
+            estadoTexto = "en_viaje";
+        } else {
+            estadoTexto = "disponible";
+        }
+        return new ConductorResponse(
+                String.valueOf(conductor.getIdConductor()),
+                conductor.getNombres(),
+                conductor.getApellidos(),
+                conductor.getNumeroLicencia(),
+                estadoTexto,
+                viajesHoy
         );
     }
 
