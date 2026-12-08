@@ -291,6 +291,28 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(resFallback.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(resFallback.redirectUrl())
                 .isEqualTo("https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=3907696783-pref-fallback");
+
+        // Con URL pública https:// (producción) sí incluye auto_return=approved junto con back_urls
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        MercadoPagoSandboxAdapter adaptadorHttps = new MercadoPagoSandboxAdapter(
+                mapper,
+                baseUrl,
+                PUBLIC_KEY,
+                ACCESS_TOKEN,
+                "https://software-transportpj.vercel.app/pago/respuesta",
+                "1007",
+                SANDBOX_EMAIL
+        );
+        ResultadoPasarela resHttps = adaptadorHttps.cobrar(sol);
+        assertThat(resHttps.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        JsonNode prefHttps = preferencias.get(2);
+        assertThat(prefHttps.path("back_urls").path("success").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("back_urls").path("pending").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("back_urls").path("failure").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefHttps.path("auto_return").asText()).isEqualTo("approved");
     }
 
     @Test
@@ -372,9 +394,157 @@ class MercadoPagoSandboxAdapterTest {
 
         assertThat(rEmpty.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rEmpty.mensaje()).isNull();
+        assertThat(rEmpty.enProcesoBancario()).isFalse();
 
         assertThat(rPend.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rPend.mensaje()).isNull();
+        assertThat(rPend.enProcesoBancario()).isTrue();
+    }
+
+    @Test
+    void consultarEstadoPsePriorizaApprovedSobreInProcessYRejectedEnMultiplesResultados() {
+        server.createContext("/v1/payments/search", ex -> {
+            String query = ex.getRequestURI().getRawQuery();
+            if (query.contains("external_reference=TRANSP-200-REJ-APRO")) {
+                responderJson(ex, 200, """
+                        {
+                          "results": [
+                            {"id": 2002, "status": "rejected", "status_detail": "cc_rejected_other_reason"},
+                            {"id": 2001, "status": "approved", "status_detail": "accredited"}
+                          ]
+                        }
+                        """);
+            } else if (query.contains("external_reference=TRANSP-200-REJ-INPROC")) {
+                responderJson(ex, 200, """
+                        {
+                          "results": [
+                            {"id": 2004, "status": "cancelled", "status_detail": "expired"},
+                            {"id": 2003, "status": "in_process", "status_detail": "pending_waiting_transfer"}
+                          ]
+                        }
+                        """);
+            } else {
+                responderJson(ex, 200, """
+                        {
+                          "results": [
+                            {"id": 2006, "status": "rejected", "status_detail": "bank_error"},
+                            {"id": 2005, "status": "cancelled", "status_detail": "by_payer"}
+                          ]
+                        }
+                        """);
+            }
+        });
+
+        ResultadoPasarela rAprobado = adaptador.consultarEstado("TRANSP-200-REJ-APRO", OffsetDateTime.now());
+        ResultadoPasarela rEnProceso = adaptador.consultarEstado("TRANSP-200-REJ-INPROC", OffsetDateTime.now());
+        ResultadoPasarela rRechazado = adaptador.consultarEstado("TRANSP-200-ALL-REJ", OffsetDateTime.now());
+
+        assertThat(rAprobado.estado()).isEqualTo(EstadoPago.APROBADO);
+        assertThat(rAprobado.mensaje()).isNull();
+
+        assertThat(rEnProceso.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(rEnProceso.enProcesoBancario()).isTrue();
+
+        assertThat(rRechazado.estado()).isEqualTo(EstadoPago.RECHAZADO);
+        assertThat(rRechazado.enProcesoBancario()).isFalse();
+        assertThat(rRechazado.mensaje()).contains("bank_error");
+    }
+
+    @Test
+    void cobrarPseEnviaExpiracionYExpirarIntentoEsBestEffort() {
+        AtomicReference<JsonNode> bodyCreacion = new AtomicReference<>();
+        AtomicReference<JsonNode> bodyExpiracion = new AtomicReference<>();
+        AtomicReference<String> metodoExpiracion = new AtomicReference<>();
+
+        server.createContext("/checkout/preferences", ex -> {
+            String path = ex.getRequestURI().getPath();
+            if ("POST".equals(ex.getRequestMethod()) && "/checkout/preferences".equals(path)) {
+                bodyCreacion.set(leerJson(ex));
+                responderJson(ex, 201, """
+                        {
+                          "id": "pref-exp-1",
+                          "sandbox_init_point": "https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=pref-exp-1"
+                        }
+                        """);
+            } else if ("PUT".equals(ex.getRequestMethod()) && "/checkout/preferences/pref-exp-1".equals(path)) {
+                metodoExpiracion.set(ex.getRequestMethod());
+                bodyExpiracion.set(leerJson(ex));
+                responderJson(ex, 200, "{\"id\":\"pref-exp-1\"}");
+            } else {
+                responderJson(ex, 500, "{\"message\":\"internal_error\"}");
+            }
+        });
+
+        OffsetDateTime expiraEn = OffsetDateTime.parse("2026-12-08T15:30:00-05:00");
+        SolicitudCobroPasarela sol = new SolicitudCobroPasarela(
+                88, MetodoPago.PSE, new BigDecimal("60000"),
+                null, null, null,
+                "cliente@kamino.test", "Ana", "1090123456",
+                null, null, null, null,
+                expiraEn
+        );
+
+        ResultadoPasarela res = adaptador.cobrar(sol);
+        assertThat(res.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(bodyCreacion.get().path("expires").asBoolean()).isTrue();
+        assertThat(bodyCreacion.get().path("expiration_date_to").asText())
+                .isEqualTo("2026-12-08T15:30:00.000-05:00");
+
+        adaptador.expirarIntento(res.redirectUrl());
+        assertThat(metodoExpiracion.get()).isEqualTo("PUT");
+        assertThat(bodyExpiracion.get().path("expires").asBoolean()).isTrue();
+        assertThat(bodyExpiracion.get().path("expiration_date_to").asText()).isNotBlank();
+
+        // Best-effort: nunca lanza excepción ante HTTP 500, URL sin pref_id o malformada
+        adaptador.expirarIntento("https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=pref-falla-500");
+        adaptador.expirarIntento("https://sandbox.mercadopago.com.co/checkout/v1/redirect");
+        adaptador.expirarIntento(":::url-invalida:::");
+        adaptador.expirarIntento(null);
+    }
+
+    @Test
+    void normalizaUrlRespuestaPseConBarrasDoblesYListaCsv() {
+        assertThat(MercadoPagoSandboxAdapter.normalizarUrlRespuestaPse(
+                "https://software-transportpj.vercel.app//pago/respuesta"))
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(MercadoPagoSandboxAdapter.normalizarUrlRespuestaPse(
+                "https://software-transportpj.vercel.app///pago/respuesta/"))
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(MercadoPagoSandboxAdapter.normalizarUrlRespuestaPse(
+                "https://software-transportpj.vercel.app/, http://localhost:5173/pago/respuesta"))
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(MercadoPagoSandboxAdapter.normalizarUrlRespuestaPse("   "))
+                .isEqualTo("http://localhost:5173/pago/respuesta");
+
+        AtomicReference<JsonNode> prefBody = new AtomicReference<>();
+        server.createContext("/checkout/preferences", ex -> {
+            prefBody.set(leerJson(ex));
+            responderJson(ex, 201, """
+                    {
+                      "id": "pref-norm-1",
+                      "sandbox_init_point": "https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=pref-norm-1"
+                    }
+                    """);
+        });
+
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        MercadoPagoSandboxAdapter adaptadorConBarraDoble = new MercadoPagoSandboxAdapter(
+                mapper,
+                baseUrl,
+                PUBLIC_KEY,
+                ACCESS_TOKEN,
+                "https://software-transportpj.vercel.app//pago/respuesta",
+                "1007",
+                SANDBOX_EMAIL
+        );
+        SolicitudCobroPasarela sol = new SolicitudCobroPasarela(
+                91, MetodoPago.PSE, new BigDecimal("40000"), null, null, null
+        );
+        ResultadoPasarela res = adaptadorConBarraDoble.cobrar(sol);
+        assertThat(res.estado()).isEqualTo(EstadoPago.PENDIENTE);
+        assertThat(prefBody.get().path("back_urls").path("success").asText())
+                .isEqualTo("https://software-transportpj.vercel.app/pago/respuesta");
+        assertThat(prefBody.get().path("auto_return").asText()).isEqualTo("approved");
     }
 
     @Test
@@ -405,12 +575,15 @@ class MercadoPagoSandboxAdapterTest {
 
         assertThat(r2.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(r2.mensaje()).isNull();
+        assertThat(r2.enProcesoBancario()).isTrue();
 
         assertThat(r3.estado()).isEqualTo(EstadoPago.RECHAZADO);
         assertThat(r3.mensaje()).contains("processing_error").hasSizeLessThanOrEqualTo(255);
+        assertThat(r3.enProcesoBancario()).isFalse();
 
         assertThat(r4.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(r4.mensaje()).isNotBlank().hasSizeLessThanOrEqualTo(255);
+        assertThat(r4.enProcesoBancario()).isTrue();
     }
 
     @Test

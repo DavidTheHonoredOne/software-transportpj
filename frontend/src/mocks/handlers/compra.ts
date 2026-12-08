@@ -1,11 +1,11 @@
 import dayjs from 'dayjs'
 import { http, HttpResponse } from 'msw'
 import { config } from '@/config'
-import type { PagoSolicitud, Pago } from '@/types'
+import type { CancelarPagoPendienteRespuesta, Pago, PagoPendienteResumen, PagoSolicitud } from '@/types'
 import { db, guardar } from '../db'
 import type { PagoDb, ReservaDb, ViajeDb } from '../modelo'
 import { SILLA_SIEMPRE_OCUPADA } from '../semilla'
-import { compraPublica, crearCompra, reservaPublica, sillasOcupadas, vencerReservas } from '../servicios'
+import { buscarRuta, compraPublica, crearCompra, reservaPublica, sillasOcupadas, vencerReservas } from '../servicios'
 import { API, autenticar, error, latencia, nuevoId } from '../utils'
 
 const MAX_PASAJEROS = 5
@@ -198,6 +198,81 @@ export const compraHandlers = [
       guardar()
     }
     return HttpResponse.json(pagoPublico(pago), { status: 201 })
+  }),
+
+  http.get(`${API}/pagos/pendientes`, async ({ request }) => {
+    await latencia()
+    const usuario = autenticar(request)
+    if (usuario instanceof Response) return usuario
+    vencerReservas()
+
+    const resultado: PagoPendienteResumen[] = []
+    for (const pago of db.pagos) {
+      if (pago.usuarioId !== usuario.id || pago.estado !== 'pendiente') continue
+      const reserva = db.reservas.find((r) => r.id === pago.reservaId)
+      if (!reserva || reserva.estado !== 'activa') continue
+      const viaje = db.viajes.find((v) => v.id === reserva.viajeId)
+      const ruta = viaje ? buscarRuta(viaje.rutaId) : undefined
+      if (!viaje || !ruta) continue
+      resultado.push({
+        idPago: pago.id,
+        codigoCompra: pago.compraId ?? reserva.id.toUpperCase(),
+        idViaje: viaje.id,
+        origen: ruta.origen,
+        destino: ruta.destino,
+        fechaSalida: viaje.salida,
+        sillas: reserva.sillas,
+        total: ruta.precio * reserva.sillas.length,
+        metodo: pago.metodo === 'pse' ? 'PSE' : 'TARJETA',
+        estado: 'PENDIENTE',
+        urlPasarela: null,
+        creadoEn: reserva.creadaEn,
+        expiraEn: reserva.expiraEn,
+      })
+    }
+    return HttpResponse.json(resultado)
+  }),
+
+  http.post(`${API}/pagos/:idPago/cancelar-pendiente`, async ({ request, params }) => {
+    await latencia()
+    const usuario = autenticar(request)
+    if (usuario instanceof Response) return usuario
+    const pago = db.pagos.find((p) => p.id === params.idPago)
+    if (!pago) return error(404, 'NO_ENCONTRADO', 'El pago no existe.')
+    if (pago.usuarioId !== usuario.id) return error(403, 'SIN_PERMISO', 'Este pago pertenece a otra cuenta.')
+
+    const reserva = reservaDelUsuario(pago.reservaId, usuario.id)
+    if (pago.estado === 'aprobado' && pago.compraId) {
+      const resp: CancelarPagoPendienteRespuesta = {
+        accion: 'APROBADO',
+        codigoCompra: pago.compraId,
+        mensaje: '¡Tu pago ya fue aprobado! Tus tiquetes están listos.',
+      }
+      return HttpResponse.json(resp)
+    }
+
+    if (pago.estado === 'pendiente' && pago.resuelveEn && !dayjs().isBefore(pago.resuelveEn) && reserva?.estado === 'activa' && !/rechaza/i.test(pago.pse?.banco ?? '')) {
+      const compra = crearCompra(reserva, pago)
+      const resp: CancelarPagoPendienteRespuesta = {
+        accion: 'APROBADO',
+        codigoCompra: compra.id,
+        mensaje: '¡Tu pago ya fue aprobado! Tus tiquetes están listos.',
+      }
+      return HttpResponse.json(resp)
+    }
+
+    pago.estado = 'rechazado'
+    pago.mensaje = 'Intento de pago cancelado por el usuario.'
+    if (reserva?.estado === 'activa') {
+      reserva.estado = 'liberada'
+    }
+    guardar()
+    const resp: CancelarPagoPendienteRespuesta = {
+      accion: 'CANCELADO',
+      liberado: true,
+      mensaje: 'Intento de pago cancelado. Ya puedes elegir tus sillas nuevamente.',
+    }
+    return HttpResponse.json(resp)
   }),
 
   http.get(`${API}/pagos/:id`, async ({ request, params }) => {

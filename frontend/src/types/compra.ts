@@ -2,6 +2,42 @@ import type { ViajeResumen } from './viajes'
 
 export type EstadoReserva = 'activa' | 'pagada' | 'expirada' | 'liberada'
 
+export type MetodoPagoPendiente = 'PSE' | 'TARJETA'
+
+export interface DetallePagoPendiente {
+  idPago: string
+  codigoCompra: string
+  metodo: MetodoPagoPendiente
+  urlPasarela?: string | null
+  expiraEn?: string
+  total?: number
+  idViaje?: string
+  reservaId?: string
+}
+
+export interface PagoPendienteResumen {
+  idPago: string
+  codigoCompra: string
+  idViaje: string
+  origen: string
+  destino: string
+  fechaSalida: string
+  sillas: number[]
+  total: number
+  metodo: MetodoPagoPendiente
+  estado: 'PENDIENTE'
+  urlPasarela: string | null
+  creadoEn: string
+  expiraEn: string
+}
+
+export interface CancelarPagoPendienteRespuesta {
+  accion: 'CANCELADO' | 'APROBADO'
+  codigoCompra?: string
+  liberado?: boolean
+  mensaje: string
+}
+
 export interface Reserva {
   id: string
   viajeId: string
@@ -9,6 +45,8 @@ export interface Reserva {
   creadaEn: string
   expiraEn: string
   estado: EstadoReserva
+  detalles?: Record<string, unknown>
+  pagoPendiente?: Record<string, unknown>
 }
 
 export interface Pasajero {

@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.transporte.common.ApiException;
+import com.transporte.common.FechaColombia;
 import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.MetodoPago;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -43,9 +46,12 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
     private static final Logger log = LoggerFactory.getLogger(MercadoPagoSandboxAdapter.class);
 
     private static final String BASE_URL_DEFECTO = "https://api.mercadopago.com";
+    private static final String URL_RESPUESTA_PSE_DEFECTO = "http://localhost:5173/pago/respuesta";
     private static final String BANCO_PSE_DEFECTO = "1007";
-    private static final Duration TIMEOUT_CONEXION = Duration.ofSeconds(10);
-    private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(15);
+    private static final Duration TIMEOUT_CONEXION = Duration.ofSeconds(5);
+    private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(8);
+    private static final DateTimeFormatter FORMATO_EXPIRACION_MP =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
     private static final int MAX_MENSAJE = 255;
     private static final int MAX_REFERENCIA = 100;
     private static final Set<String> TITULARES_SANDBOX = Set.of("APRO", "OTHE", "FUND", "CONT");
@@ -86,9 +92,7 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
         this.baseUrl = isBlank(baseUrl) ? BASE_URL_DEFECTO : baseUrl.trim().replaceAll("/+$", "");
         this.publicKey = publicKey == null ? "" : publicKey.trim();
         this.accessToken = accessToken == null ? "" : accessToken.trim();
-        this.urlRespuestaPse = isBlank(urlRespuestaPse)
-                ? "http://localhost:5173/pago/respuesta"
-                : urlRespuestaPse.trim();
+        this.urlRespuestaPse = normalizarUrlRespuestaPse(urlRespuestaPse);
         this.bancoPseDefecto = isBlank(bancoPseDefecto) ? BANCO_PSE_DEFECTO : bancoPseDefecto.trim();
         this.sandboxPayerEmail = sandboxPayerEmail == null ? "" : sandboxPayerEmail.trim();
     }
@@ -252,6 +256,13 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
                     .put("success", urlRespuestaPse)
                     .put("failure", urlRespuestaPse)
                     .put("pending", urlRespuestaPse);
+            if (admiteAutoReturnMercadoPago(urlRespuestaPse)) {
+                body.put("auto_return", "approved");
+            }
+            if (s.expiraEn() != null) {
+                body.put("expires", true);
+                body.put("expiration_date_to", formatearFechaExpiracionMp(s.expiraEn()));
+            }
 
             RespuestaHttp resp = enviarJson(
                     "POST", baseUrl + "/checkout/preferences", body, true, idempotencyKey);
@@ -289,10 +300,15 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
 
     @Override
     public ResultadoPasarela consultarEstado(String refPasarela, OffsetDateTime creadoEn) {
-        if (isBlank(refPasarela) || isBlank(accessToken)) {
-            log.warn("Consulta de estado en Mercado Pago sin referencia o credenciales.");
+        if (isBlank(refPasarela)) {
+            log.warn("Consulta de estado en Mercado Pago sin referencia.");
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                    "No se pudo consultar el estado del pago.");
+                    "No se pudo consultar el estado del pago.", null, false);
+        }
+        if (isBlank(accessToken)) {
+            log.warn("Consulta de estado en Mercado Pago sin credenciales.");
+            return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
+                    "No se pudo consultar el estado del pago.", null, true);
         }
         String refLimpia = refPasarela.trim();
         if (refLimpia.startsWith("TRANSP-")) {
@@ -308,7 +324,7 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             if (!esExitoHttp(resp.statusCode())) {
                 registrarErrorMp("consulta de estado", resp.statusCode(), resp.body(), refLimpia);
                 return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                        "No se pudo consultar el estado del pago.");
+                        "No se pudo consultar el estado del pago.", null, true);
             }
 
             JsonNode ordenJson = mapper.readTree(resp.body());
@@ -317,17 +333,18 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             String statusDetail = resolverDetalleCrudo(ordenJson, paymentNode);
             EstadoPago estado = mapearEstado(status);
             String mensaje = estado == EstadoPago.RECHAZADO ? mensajeRechazo(status, statusDetail) : null;
-            return new ResultadoPasarela(estado, refPasarela, mensaje);
+            boolean enProceso = estado == EstadoPago.PENDIENTE;
+            return new ResultadoPasarela(estado, refPasarela, mensaje, null, enProceso);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("Consulta de estado en Mercado Pago interrumpida. ref={}", refPasarela);
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                    "No se pudo consultar el estado del pago.");
+                    "No se pudo consultar el estado del pago.", null, true);
         } catch (Exception e) {
             log.warn("Error al consultar estado en Mercado Pago. ref={} causa={}",
                     refPasarela, e.getClass().getSimpleName());
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                    "No se pudo consultar el estado del pago.");
+                    "No se pudo consultar el estado del pago.", null, true);
         }
     }
 
@@ -340,34 +357,79 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             if (!esExitoHttp(resp.statusCode())) {
                 registrarErrorMp("búsqueda de pago PSE", resp.statusCode(), resp.body(), refLimpia);
                 return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                        "No se pudo consultar el estado del pago.");
+                        "No se pudo consultar el estado del pago.", null, true);
             }
 
             JsonNode json = mapper.readTree(resp.body());
             JsonNode results = json.path("results");
             if (!results.isArray() || results.isEmpty()) {
-                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null);
+                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null, null, false);
             }
 
-            JsonNode primero = results.get(0);
-            String status = primero.path("status").asText("").trim().toLowerCase(Locale.ROOT);
-            String statusDetail = primero.path("status_detail").asText("");
-            return switch (status) {
-                case "approved" -> new ResultadoPasarela(EstadoPago.APROBADO, refPasarela, null);
-                case "rejected", "cancelled", "canceled", "refunded", "charged_back" ->
-                        new ResultadoPasarela(EstadoPago.RECHAZADO, refPasarela, mensajeRechazo(status, statusDetail));
-                default -> new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null);
-            };
+            boolean hayEnProceso = false;
+            String ultimoRechazoStatus = "";
+            String ultimoRechazoDetail = "";
+            for (JsonNode item : results) {
+                String status = item.path("status").asText("").trim().toLowerCase(Locale.ROOT);
+                String statusDetail = item.path("status_detail").asText("");
+                switch (status) {
+                    case "approved" -> {
+                        return new ResultadoPasarela(EstadoPago.APROBADO, refPasarela, null);
+                    }
+                    case "rejected", "cancelled", "canceled", "refunded", "charged_back" -> {
+                        if (ultimoRechazoStatus.isEmpty()) {
+                            ultimoRechazoStatus = status;
+                            ultimoRechazoDetail = statusDetail;
+                        }
+                    }
+                    default -> hayEnProceso = true;
+                }
+            }
+            if (hayEnProceso) {
+                return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null, null, true);
+            }
+            return new ResultadoPasarela(
+                    EstadoPago.RECHAZADO,
+                    refPasarela,
+                    mensajeRechazo(ultimoRechazoStatus, ultimoRechazoDetail)
+            );
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("Búsqueda de pago PSE en Mercado Pago interrumpida. ref={}", refPasarela);
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                    "No se pudo consultar el estado del pago.");
+                    "No se pudo consultar el estado del pago.", null, true);
         } catch (Exception e) {
             log.warn("Error al buscar pago PSE en Mercado Pago. ref={} causa={}",
                     refPasarela, e.getClass().getSimpleName());
             return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela,
-                    "No se pudo consultar el estado del pago.");
+                    "No se pudo consultar el estado del pago.", null, true);
+        }
+    }
+
+    @Override
+    public void expirarIntento(String urlPasarela) {
+        if (isBlank(urlPasarela) || isBlank(accessToken)) {
+            return;
+        }
+        try {
+            String prefId = extraerPreferenceId(urlPasarela);
+            if (isBlank(prefId)) {
+                return;
+            }
+            ObjectNode body = mapper.createObjectNode();
+            body.put("expires", true);
+            body.put("expiration_date_to", formatearFechaExpiracionMp(FechaColombia.ahora()));
+            String url = baseUrl + "/checkout/preferences/" + URLEncoder.encode(prefId, StandardCharsets.UTF_8);
+            RespuestaHttp resp = enviarJson("PUT", url, body, true, null);
+            if (!esExitoHttp(resp.statusCode())) {
+                log.warn("No se pudo expirar preferencia Checkout Pro (prefId={}, httpStatus={}).",
+                        prefId, resp.statusCode());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Expiración best-effort de preferencia Checkout Pro interrumpida.");
+        } catch (Exception e) {
+            log.warn("No se pudo expirar best-effort la preferencia Checkout Pro: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -500,10 +562,10 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
         if (!isBlank(idempotencyKey)) {
             builder.header("X-Idempotency-Key", idempotencyKey);
         }
-        if ("POST".equals(metodo)) {
+        if ("POST".equals(metodo) || "PUT".equals(metodo)) {
             builder.header("Content-Type", "application/json");
             String payload = cuerpo == null ? "{}" : mapper.writeValueAsString(cuerpo);
-            builder.POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8));
+            builder.method(metodo, HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8));
         } else {
             builder.GET();
         }
@@ -700,6 +762,68 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
 
     private static boolean esExitoHttp(int statusCode) {
         return statusCode >= 200 && statusCode < 300;
+    }
+
+    static String normalizarUrlRespuestaPse(String url) {
+        if (isBlank(url)) {
+            return URL_RESPUESTA_PSE_DEFECTO;
+        }
+        String candidata = url.trim();
+        if (candidata.contains(",")) {
+            String primero = candidata.split(",")[0].trim().replaceAll("/+$", "");
+            if (primero.isEmpty()) {
+                return URL_RESPUESTA_PSE_DEFECTO;
+            }
+            candidata = primero.endsWith("/pago/respuesta") ? primero : primero + "/pago/respuesta";
+        }
+        String sinBarrasDobles = candidata.replaceAll("(?<!:)/{2,}", "/").replaceAll("/+$", "");
+        return sinBarrasDobles.isEmpty() ? URL_RESPUESTA_PSE_DEFECTO : sinBarrasDobles;
+    }
+
+    static String extraerPreferenceId(String urlPasarela) {
+        if (isBlank(urlPasarela)) {
+            return null;
+        }
+        try {
+            String rawQuery = URI.create(urlPasarela.trim()).getRawQuery();
+            if (isBlank(rawQuery)) {
+                return null;
+            }
+            for (String par : rawQuery.split("&")) {
+                int idx = par.indexOf('=');
+                if (idx > 0 && "pref_id".equals(par.substring(0, idx))) {
+                    String decodificado = URLDecoder.decode(par.substring(idx + 1), StandardCharsets.UTF_8).trim();
+                    return decodificado.isEmpty() ? null : decodificado;
+                }
+            }
+            return null;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static String formatearFechaExpiracionMp(OffsetDateTime fechaHora) {
+        return fechaHora.atZoneSameInstant(FechaColombia.ZONE_BOGOTA).format(FORMATO_EXPIRACION_MP);
+    }
+
+    static boolean admiteAutoReturnMercadoPago(String url) {
+        if (isBlank(url)) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(url.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (isBlank(host)) {
+                return false;
+            }
+            String hostLower = host.trim().toLowerCase(Locale.ROOT);
+            return !"localhost".equals(hostLower) && !"127.0.0.1".equals(hostLower);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     private static String primerNoVacio(String a, String b) {

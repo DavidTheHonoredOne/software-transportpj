@@ -34,7 +34,8 @@ Toda respuesta 4xx o 5xx trae este cuerpo:
 | 409 | `SILLA_OCUPADA` | Alguna silla ya no está libre. `detalles: { sillas: number[] }`. |
 | 409 | `CRUCE_BUS` / `CRUCE_CONDUCTOR` | Cruce de horario al programar. Ver `POST /admin/viajes`. |
 | 409 | `NO_CANCELABLE` | La compra ya salió o ya estaba cancelada. |
-| 409 | `PAGO_PENDIENTE` | Ya existe un pago en proceso para esta reserva. |
+| 409 | `PAGO_PENDIENTE` | Ya existe un pago en proceso para esta reserva. `detalles` incluye `{ codigoCompra, idPago, metodo: 'PSE' \| 'TARJETA', urlPasarela?, expiraEn, total }`. |
+| 409 | `PAGO_EN_PROCESO_BANCARIO` | El banco ya está procesando el débito; no se cancela a ciegas y debe verificarse en unos segundos. |
 | 409 | `REEMBOLSO_NO_DISPONIBLE` | La pasarela no aprobó el reembolso; la compra sigue activa y sus sillas no se liberan. |
 | 409 | `RUTA_DUPLICADA` / `BUS_DUPLICADO` | Ya existe una ruta con ese origen y destino, o un bus con ese número. |
 | 410 | `RESERVA_EXPIRADA` | La reserva venció y las sillas se liberaron. |
@@ -169,7 +170,39 @@ pasarela y aquí solo viaja su token. El mock recibe los datos para poder simula
 - **Errores:** 400, 409 `PAGO_PENDIENTE`, 410 `RESERVA_EXPIRADA`
 
 ### `GET /pagos/:id`
-- **Devuelve 200:** `Pago`
+- **Devuelve 200:** `Pago` (si continúa `pendiente` y fue iniciado con PSE Checkout Pro, incluye `redirectUrl` con la URL de pasarela persistida).
+
+### `GET /pagos/pendientes` 🔒
+Sincroniza rápidamente los cobros `PENDIENTE` del usuario autenticado (sin fallar si hay un error temporal de red) y devuelve únicamente los que continúan vigentes y pendientes.
+- **Devuelve 200:** `PagoPendiente[]`
+  ```ts
+  PagoPendiente = {
+    idPago: string,
+    codigoCompra: string, // "TR-000123"
+    idViaje: string,
+    origen: string,
+    destino: string,
+    fechaSalida: string, // ISO
+    sillas: number[],
+    total: number,
+    metodo: 'PSE' | 'TARJETA',
+    estado: 'PENDIENTE',
+    urlPasarela: string | null,
+    creadoEn: string, // ISO
+    expiraEn: string  // ISO
+  }
+  ```
+
+### `POST /pagos/:idPago/cancelar-pendiente` 🔒
+Abandona o cancela de forma segura un intento de pago `PENDIENTE` verificando primero bajo bloqueo pesimista (`FOR UPDATE`) el estado real en Mercado Pago:
+- **Si ya fue aprobado en la pasarela (`200 OK`):** NO lo cancela, emite los tiquetes normalmente y responde:
+  `{ accion: 'APROBADO', codigoCompra: 'TR-000123', mensaje: '¡Tu pago ya fue aprobado! Tus tiquetes están listos.' }`
+- **Si no existe cobro creado en pasarela o fue rechazado/cancelado (`200 OK`):** marca el pago como `RECHAZADO`, libera inmediatamente la reserva (`LIBERADA`) y sus sillas (`LIBRE`), y responde:
+  `{ accion: 'CANCELADO', liberado: true, mensaje: 'Intento de pago cancelado. Ya puedes elegir tus sillas nuevamente.' }`
+- **Errores:**
+  - `403 SIN_PERMISO`: el pago pertenece a otro usuario.
+  - `404 NO_ENCONTRADO`: el pago no existe.
+  - `409 PAGO_EN_PROCESO_BANCARIO`: existe un cobro activamente `in_process` en el banco y debe verificarse en unos segundos.
 
 ### `GET /compras/:id`
 - **Devuelve 200:** `Compra`

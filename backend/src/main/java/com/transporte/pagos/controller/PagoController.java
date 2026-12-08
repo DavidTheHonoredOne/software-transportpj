@@ -1,9 +1,12 @@
 package com.transporte.pagos.controller;
 
+import com.transporte.pagos.dto.CancelarPagoPendienteResponse;
+import com.transporte.pagos.dto.PagoPendienteResponse;
 import com.transporte.pagos.dto.PagoRequest;
 import com.transporte.pagos.dto.PagoResponse;
 import com.transporte.pagos.service.PagoService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -33,11 +36,26 @@ public class PagoController {
                 .body(pagoService.iniciarPago(request, usuario));
     }
 
+    @GetMapping("/pendientes")
+    public List<PagoPendienteResponse> listarPagosPendientes(
+            @AuthenticationPrincipal UsuarioAutenticado usuario
+    ) {
+        return pagoService.listarPagosPendientes(usuario);
+    }
+
     @GetMapping("/{id}")
     public PagoResponse consultarPago(
             @PathVariable String id,
             @AuthenticationPrincipal UsuarioAutenticado usuario
     ) {
         return pagoService.consultarPago(id, usuario);
+    }
+
+    @PostMapping("/{idPago}/cancelar-pendiente")
+    public CancelarPagoPendienteResponse cancelarPagoPendiente(
+            @PathVariable String idPago,
+            @AuthenticationPrincipal UsuarioAutenticado usuario
+    ) {
+        return pagoService.cancelarPagoPendiente(idPago, usuario);
     }
 }

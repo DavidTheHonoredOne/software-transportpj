@@ -6,6 +6,7 @@ interface BotonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variante?: VarianteBoton
   tamano?: TamanoBoton
   anchoCompleto?: boolean
+  multilinea?: boolean
   cargando?: boolean
 }
 
@@ -13,6 +14,7 @@ export function Boton({
   variante = 'primario',
   tamano = 'md',
   anchoCompleto = false,
+  multilinea = false,
   cargando = false,
   className = '',
   disabled,
@@ -23,7 +25,7 @@ export function Boton({
   return (
     <button
       type={type}
-      className={clasesBoton(variante, tamano, anchoCompleto, className)}
+      className={clasesBoton(variante, tamano, anchoCompleto, className, multilinea)}
       disabled={disabled || cargando}
       aria-busy={cargando || undefined}
       {...props}
