@@ -218,6 +218,10 @@ export function AdminProgramarViaje() {
         texto: `Viaje programado: ${creado.origen} → ${creado.destino} el ${formatearFechaLarga(fecha)} a las ${formatearHora(creado.salida)}`,
         detalle: `Bus N.º ${creado.busNumero} · ${creado.conductorNombre}`,
       })
+      // Listo para programar otro: sin bus ni conductor elegidos, el formulario propone los libres.
+      // Si se conservaran, el viaje recién creado aparecería como cruce consigo mismo.
+      setBusSel('')
+      setConductorSel('')
     } catch (err) {
       const error = leerErrorApi(err)
       // 409 del backend (p. ej. otro admin programó al mismo tiempo): se muestran sus sugerencias.
