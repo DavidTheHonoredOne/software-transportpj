@@ -82,15 +82,13 @@ const conductores: ConductorDb[] = nombresConductores.map(([nombres, apellidos],
   nombres,
   apellidos,
   licencia: i === 1 ? 'C3' : 'C2',
-  cedula: `${1090123456 + i * 1111}`,
-  // Marta Gómez: licencia por vencer (21 días). Nubia Rincón: vencida → inactiva automática.
-  licenciaVence: dayjs()
-    .add(i === 1 ? 21 : i === 11 ? -10 : 400 + i * 30, 'day')
-    .format('YYYY-MM-DD'),
-  celular: `31${i % 10} 555 01${String(i + 1).padStart(2, '0')}`,
+  documento: `${1090123456 + i * 1111}`,
+  telefono: `31${i % 10}55501${String(i + 1).padStart(2, '0')}`,
+  // Nubia Rincón: inactiva (estado manual que pone el admin)
+  ...(i === 11 ? { inactivo: true } : {}),
 }))
 
-const licenciaVigente = (c: ConductorDb) => !c.licenciaVence || c.licenciaVence >= dayjs().format('YYYY-MM-DD')
+const conductorActivo = (c: ConductorDb) => !c.inactivo
 
 /** Número pseudoaleatorio estable a partir de un texto (los datos no cambian entre recargas). */
 function hash(texto: string): number {
@@ -143,7 +141,7 @@ function crearPlanificador() {
   return (salida: Dayjs, duracionMin: number, desplazamiento: number) => {
     const intervalo = { inicio: salida, fin: salida.add(duracionMin, 'minute') }
     const disponibles = buses.filter((b) => b.estado === 'disponible')
-    const habilitados = conductores.filter(licenciaVigente)
+    const habilitados = conductores.filter(conductorActivo)
     const n = disponibles.length
     const bus = Array.from({ length: n }, (_, k) => disponibles[(k + desplazamiento) % n]).find((b) =>
       libre(agendaBus, b.id, intervalo),

@@ -54,7 +54,6 @@ function seCruzan(aInicio: dayjs.Dayjs, aFin: dayjs.Dayjs, bInicio: dayjs.Dayjs,
 
 const viajesVigentes = () => db.viajes.filter((v) => !v.cancelado)
 const hoyIso = () => dayjs().format('YYYY-MM-DD')
-const licenciaVencida = (c: ConductorDb) => !!c.licenciaVence && c.licenciaVence < hoyIso()
 
 function estadoViaje(viaje: ViajeDb): EstadoViaje {
   if (viaje.cancelado) return 'cancelado'
@@ -115,7 +114,7 @@ function conductorPublico(c: ConductorDb): Conductor {
   const { inactivo, eliminado, ...resto } = c
   return {
     ...resto,
-    estado: inactivo || licenciaVencida(c) ? 'inactivo' : estadoCalculado(filtro),
+    estado: inactivo ? 'inactivo' : estadoCalculado(filtro),
     viajesHoy: viajesVigentes().filter((v) => filtro(v) && dayjs(v.salida).format('YYYY-MM-DD') === hoy).length,
     proximoViaje: proximoViaje(filtro),
   }
@@ -162,30 +161,29 @@ function construirDetallesCruce(conflicto: ViajeDb, salida: dayjs.Dayjs, llegada
       .filter((b) => !b.eliminado && b.estado === 'disponible' && !busesOcupados.has(b.id))
       .map((b) => ({ id: b.id, numero: b.numero })),
     conductoresLibres: db.conductores
-      .filter((c) => !c.eliminado && !c.inactivo && !licenciaVencida(c) && !conductoresOcupados.has(c.id))
+      .filter((c) => !c.eliminado && !c.inactivo && !conductoresOcupados.has(c.id))
       .map((c) => ({ id: c.id, nombre: `${c.nombres} ${c.apellidos}` })),
   }
 }
 
 const PLACA_REGEX = /^[A-Z]{3}-\d{3}$/
-const CEDULA_REGEX = /^\d{6,10}$/
+const DOCUMENTO_REGEX = /^\d{6,10}$/
+const TELEFONO_REGEX = /^3\d{9}$/
 const LICENCIAS = ['C1', 'C2', 'C3']
 
-/** Valida los datos de un conductor (los campos Admin v2 son opcionales para no romper el contrato actual). */
+/** Valida los datos de un conductor. `documento` (cédula) y `telefono` (celular) son opcionales, como en el backend real. */
 function validarConductor(datos: Partial<ConductorDatos>, idActual?: string) {
   const detalles: Record<string, string> = {}
   if (!datos.nombres?.trim()) detalles.nombres = 'Indica los nombres del conductor.'
   if (!datos.apellidos?.trim()) detalles.apellidos = 'Indica los apellidos del conductor.'
   if (!datos.licencia?.trim()) detalles.licencia = 'Indica la licencia de conducción.'
   else if (!LICENCIAS.includes(datos.licencia.trim().toUpperCase())) detalles.licencia = 'Elige una categoría válida.'
-  if (datos.cedula !== undefined && !CEDULA_REGEX.test(datos.cedula)) detalles.cedula = 'La cédula debe tener de 6 a 10 números.'
-  if (datos.licenciaVence !== undefined && (!FECHA_REGEX.test(datos.licenciaVence) || datos.licenciaVence < hoyIso())) {
-    detalles.licenciaVence = 'La licencia no puede estar vencida.'
-  }
+  if (datos.documento && !DOCUMENTO_REGEX.test(datos.documento)) detalles.documento = 'La cédula debe tener de 6 a 10 números.'
+  if (datos.telefono && !TELEFONO_REGEX.test(datos.telefono)) detalles.telefono = 'El celular debe tener 10 números y empezar por 3.'
   if (Object.keys(detalles).length > 0) {
     return error(400, 'DATOS_INVALIDOS', 'Revisa los datos del conductor.', detalles)
   }
-  if (datos.cedula && db.conductores.some((c) => !c.eliminado && c.id !== idActual && c.cedula === datos.cedula)) {
+  if (datos.documento && db.conductores.some((c) => !c.eliminado && c.id !== idActual && c.documento === datos.documento)) {
     return error(409, 'CONDUCTOR_DUPLICADO', 'Ya existe un conductor con esa cédula.')
   }
   return null
@@ -272,8 +270,8 @@ export const adminHandlers = [
     if (!datos.numero?.trim()) detalles.numero = 'Indica el número del bus.'
     if (!placa) detalles.placa = 'Indica la placa del bus.'
     else if (!PLACA_REGEX.test(placa)) detalles.placa = 'La placa debe tener 3 letras y 3 números (ABC-123).'
-    if (!Number.isInteger(datos.capacidad) || (datos.capacidad ?? 0) < 20 || (datos.capacidad ?? 0) > 45) {
-      detalles.capacidad = 'El bus debe tener entre 20 y 45 sillas.'
+    if (!Number.isInteger(datos.capacidad) || (datos.capacidad ?? 0) < 1 || (datos.capacidad ?? 0) > 100) {
+      detalles.capacidad = 'De 1 a 100 sillas'
     }
     if (Object.keys(detalles).length > 0) {
       return error(400, 'DATOS_INVALIDOS', 'Revisa los datos del bus.', detalles)
@@ -353,9 +351,8 @@ export const adminHandlers = [
       nombres: datos.nombres!.trim(),
       apellidos: datos.apellidos!.trim(),
       licencia: datos.licencia!.trim().toUpperCase(),
-      cedula: datos.cedula,
-      licenciaVence: datos.licenciaVence,
-      celular: datos.celular?.trim() || undefined,
+      documento: datos.documento || undefined,
+      telefono: datos.telefono || undefined,
     }
     db.conductores.push(nuevo)
     guardar()
@@ -374,9 +371,8 @@ export const adminHandlers = [
     conductor.nombres = datos.nombres!.trim()
     conductor.apellidos = datos.apellidos!.trim()
     conductor.licencia = datos.licencia!.trim().toUpperCase()
-    conductor.cedula = datos.cedula ?? conductor.cedula
-    conductor.licenciaVence = datos.licenciaVence ?? conductor.licenciaVence
-    conductor.celular = datos.celular?.trim() || conductor.celular
+    conductor.documento = datos.documento || conductor.documento
+    conductor.telefono = datos.telefono || conductor.telefono
     guardar()
     return HttpResponse.json(conductorPublico(conductor))
   }),
@@ -395,9 +391,6 @@ export const adminHandlers = [
         'CONDUCTOR_CON_VIAJES',
         'El conductor tiene viajes programados. Cancélalos o cámbiales el conductor primero.',
       )
-    }
-    if (estado === 'disponible' && licenciaVencida(conductor)) {
-      return error(400, 'DATOS_INVALIDOS', 'La licencia está vencida: actualiza su vencimiento para reactivarlo.')
     }
     conductor.inactivo = estado === 'inactivo'
     guardar()
@@ -487,8 +480,8 @@ export const adminHandlers = [
 
     const conductor = db.conductores.find((c) => c.id === datos.conductorId && !c.eliminado)
     if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor seleccionado no existe.')
-    if (conductor.inactivo || licenciaVencida(conductor)) {
-      return error(400, 'DATOS_INVALIDOS', 'El conductor seleccionado está inactivo o tiene la licencia vencida.')
+    if (conductor.inactivo) {
+      return error(400, 'DATOS_INVALIDOS', 'El conductor seleccionado está inactivo.')
     }
 
     const salida = dayjs(`${datos.fecha}T${datos.hora}`)

@@ -39,11 +39,6 @@ export function horaLegible(minutos: number): string {
   return `${h12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a. m.' : 'p. m.'}`
 }
 
-/** Días que faltan para una fecha YYYY-MM-DD (negativo si ya pasó). */
-export function diasHasta(fecha: string): number {
-  return dayjs.tz(fecha, ZONA_COLOMBIA).diff(dayjs.tz(hoyIso(), ZONA_COLOMBIA), 'day')
-}
-
 /** Placa mientras se escribe: solo letras/números, mayúsculas y guion tras la 3.ª letra (abc123 → ABC-123). */
 export function formatearPlaca(valor: string): string {
   const limpio = valor.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -56,5 +51,5 @@ export function formatearPlaca(valor: string): string {
 
 export const PLACA_VALIDA = /^[A-Z]{3}-\d{3}$/
 
-export const CAPACIDAD_MIN = 20
-export const CAPACIDAD_MAX = 45
+export const CAPACIDAD_MIN = 1
+export const CAPACIDAD_MAX = 100

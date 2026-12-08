@@ -48,11 +48,11 @@ export interface Conductor {
   licencia: string
   estado: EstadoConductor
   viajesHoy: number
-  /** Admin v2 (opcionales mientras backend no los implemente) */
-  cedula?: string
-  /** YYYY-MM-DD */
-  licenciaVence?: string
-  celular?: string
+  /** Cédula (solo números). El backend la recibe al crear; se muestra si el GET la devuelve. */
+  documento?: string
+  /** Celular de 10 dígitos. El backend lo recibe al crear; se muestra si el GET lo devuelve. */
+  telefono?: string
+  /** Admin v2 (opcional mientras backend no lo implemente) */
   proximoViaje?: ProximoViaje | null
 }
 
@@ -60,10 +60,10 @@ export interface ConductorDatos {
   nombres: string
   apellidos: string
   licencia: string
-  /** Admin v2 */
-  cedula?: string
-  licenciaVence?: string
-  celular?: string
+  /** Cédula: solo números, de 6 a 10 */
+  documento?: string
+  /** Celular: 10 dígitos */
+  telefono?: string
 }
 
 /** Admin v2: estado de un viaje. */

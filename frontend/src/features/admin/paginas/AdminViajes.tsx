@@ -6,10 +6,10 @@ import { Boton } from '@/components/Boton'
 import { clasesBoton } from '@/components/estilosBoton'
 import { Entrada } from '@/components/Entrada'
 import { Icono } from '@/components/Icono'
+import { capacidadesAdmin } from '@/config'
 import { formatearFechaLarga, formatearHora, hoyIso } from '@/lib/fechas'
 import { emitirToast } from '@/lib/toasts'
 import type { EstadoViaje, ViajeAdmin } from '@/types'
-import { AvisoAccionesPendientes } from '../componentes/AvisoAccionesPendientes'
 import { EncabezadoPagina } from '../componentes/EncabezadoPagina'
 import { EsqueletoLista } from '../componentes/EsqueletoLista'
 import { ESTADOS_VIAJE } from '../componentes/estadosViaje'
@@ -17,7 +17,6 @@ import { FilaViaje } from '../componentes/FilaViaje'
 import { FiltroEstados, type OpcionFiltro } from '../componentes/FiltroEstados'
 import { ModalConfirmar } from '../componentes/ModalConfirmar'
 import { useCancelarViaje, useViajesAdmin } from '../hooks/useAdmin'
-import { marcarSiNoExiste, useAccionesNoDisponibles } from '../hooks/useDisponiblePronto'
 import { estadoDeViaje } from '../utilidades'
 
 type Filtro = 'todos' | EstadoViaje
@@ -33,24 +32,27 @@ export function AdminViajes() {
 
   const viajesQuery = useViajesAdmin(fecha)
   const cancelar = useCancelarViaje()
-  const noDisponibles = useAccionesNoDisponibles()
 
   const conEstado = useMemo(
     () => (viajesQuery.data ?? []).map((v) => ({ viaje: v, estado: estadoDeViaje(v) })),
     [viajesQuery.data],
   )
-  const visibles = filtro === 'todos' ? conEstado : conEstado.filter((x) => x.estado === filtro)
-  // Columnas sin datos del servidor se ocultan en vez de llenarse de "—".
-  const mostrarVendidas = conEstado.some(({ viaje }) => viaje.sillasVendidas !== undefined && Boolean(viaje.capacidad))
-  const mostrarAcciones = !noDisponibles.has('cancelarViaje')
+  const cantidad = (e: EstadoViaje) => conEstado.filter((x) => x.estado === e).length
+  // "Cancelado" es un estado manual: su filtro solo aparece si hay algún viaje cancelado.
   const opciones: OpcionFiltro<Filtro>[] = [
     { id: 'todos', texto: 'Todos', cantidad: conEstado.length },
-    ...ORDEN.map((e) => ({
+    ...ORDEN.filter((e) => e !== 'cancelado' || cantidad(e) > 0).map((e) => ({
       id: e,
       texto: ESTADOS_VIAJE[e].plural,
-      cantidad: conEstado.filter((x) => x.estado === e).length,
+      cantidad: cantidad(e),
     })),
   ]
+  const filtroActivo: Filtro = opciones.some((o) => o.id === filtro) ? filtro : 'todos'
+  const visibles = filtroActivo === 'todos' ? conEstado : conEstado.filter((x) => x.estado === filtroActivo)
+  // Columnas sin datos del servidor se ocultan en vez de llenarse de "—".
+  const mostrarVendidas = conEstado.some(({ viaje }) => viaje.sillasVendidas !== undefined && Boolean(viaje.capacidad))
+  // "Cancelar viaje" solo si el servidor lo permite y hay algún viaje programado a la vista.
+  const mostrarAcciones = capacidadesAdmin.cancelarViaje && visibles.some((x) => x.estado === 'programado')
 
   const cerrarModal = () => {
     setACancelar(null)
@@ -66,11 +68,6 @@ export function AdminViajes() {
         cerrarModal()
       },
       onError: (e) => {
-        if (marcarSiNoExiste('cancelarViaje', e)) {
-          // El botón desaparece de todas las filas y arriba de la tabla queda un solo aviso.
-          cerrarModal()
-          return
-        }
         setErrorCancelar(leerErrorApi(e).mensaje)
       },
     })
@@ -90,7 +87,7 @@ export function AdminViajes() {
       />
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <FiltroEstados etiqueta="Filtrar por estado" opciones={opciones} valor={filtro} onCambiar={setFiltro} />
+        <FiltroEstados etiqueta="Filtrar por estado" opciones={opciones} valor={filtroActivo} onCambiar={setFiltro} />
         <div className="flex items-center gap-3">
           <label htmlFor="filtro-fecha" className="text-sm font-semibold text-etiqueta">
             Fecha
@@ -106,8 +103,6 @@ export function AdminViajes() {
           />
         </div>
       </div>
-
-      <AvisoAccionesPendientes acciones={['cancelarViaje']} />
 
       <section className="mt-5 overflow-hidden rounded-tarjeta border border-borde bg-white" aria-busy={viajesQuery.isPending}>
         {viajesQuery.isPending && (

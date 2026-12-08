@@ -230,7 +230,8 @@ RutaDatos = Omit<Ruta, 'id'>
 - `POST /admin/buses` recibe `{ numero: string, placa: string, capacidad: number }` → 201 `Bus`
   (409 `BUS_DUPLICADO`)
 - `GET /admin/conductores` → `Conductor[]`
-- `POST /admin/conductores` recibe `{ nombres, apellidos, licencia }` → 201 `Conductor`
+- `POST /admin/conductores` recibe `{ nombres, apellidos, licencia, documento?, telefono? }` → 201 `Conductor`
+  (`documento` y `telefono` son opcionales; el backend ya los recibe)
 
 ```ts
 Bus = { id: string, numero: string, placa: string, capacidad: number,
@@ -264,8 +265,11 @@ Conductor = { id: string, nombres: string, apellidos: string, licencia: string,
 
 Propuesta del frontend para el rediseño del panel admin. **No cambia nada de lo anterior**: los
 campos nuevos son opcionales en las respuestas actuales y los endpoints son nuevos. Ya están
-implementados en `src/mocks/` (`VITE_USE_MOCKS=true`). Con el backend real, si un endpoint nuevo
-responde 404/405, la pantalla oculta esa acción en todas las filas y muestra un solo aviso arriba de la tabla ("… estará disponible cuando el servidor lo habilite.").
+implementados en `src/mocks/` (`VITE_USE_MOCKS=true`). Qué acciones muestra el panel lo decide
+`capacidadesAdmin` en `frontend/src/config.ts`: con mocks están todas activas y con el backend
+real, apagadas (la interfaz no las muestra ni llama a esos endpoints). Cuando backend implemente
+una, se cambia a `true` en ese archivo. Las columnas, filtros y tarjetas cuyo dato no llega en
+las respuestas se ocultan.
 
 ### Campos nuevos en respuestas existentes (opcionales)
 
@@ -283,24 +287,23 @@ ProximoViaje = { viajeId: string, salida: string /* ISO */, origen: string, dest
 
 // GET /admin/conductores  →  Conductor con:
 { estado: 'disponible' | 'con_viaje' | 'en_viaje' | 'inactivo',
-  cedula: string, licenciaVence: 'YYYY-MM-DD', celular: string,
+  documento: string, telefono: string,   // los mismos que ya recibe el POST
   proximoViaje: ProximoViaje | null }
 ```
 
 Reglas de estado:
 - `en_viaje`: tiene un viaje que está rodando ahora. `con_viaje`: tiene un viaje que sale hoy y
   aún no ha salido. `disponible`: ninguno de los anteriores. Los calcula el sistema.
-- `mantenimiento` (solo buses) e `inactivo` los pone el admin. Un conductor también queda
-  `inactivo` de forma automática si su licencia venció.
+- `mantenimiento` (solo buses) e `inactivo` los pone el admin.
 - Un bus en `mantenimiento` o `inactivo`, o un conductor `inactivo`, no se puede asignar a un
   viaje (400) ni aparece en `busesLibres` / `conductoresLibres` del 409 de cruce.
 
 ### Validaciones nuevas al crear
 - `POST /admin/buses`: `placa` con formato `ABC-123` (3 letras + 3 números) y `capacidad` de
-  20 a 45 sillas. El número interno y la placa siguen siendo únicos (409 `BUS_DUPLICADO`).
-- `POST /admin/conductores` acepta además `{ cedula, licenciaVence, celular }`:
-  `licencia` es una categoría `C1 | C2 | C3`, `cedula` de 6 a 10 números y única
-  (409 `CONDUCTOR_DUPLICADO`), `licenciaVence` no puede estar en el pasado.
+  1 a 100 sillas. El número interno y la placa siguen siendo únicos (409 `BUS_DUPLICADO`).
+- `POST /admin/conductores`: `licencia` es una categoría `C1 | C2 | C3`. El frontend envía la
+  cédula en `documento` (solo números, de 6 a 10) y el celular en `telefono` (10 dígitos). Se
+  propone que `documento` sea único (409 `CONDUCTOR_DUPLICADO`); hoy solo lo validan los mocks.
 
 ### Endpoints nuevos 🔒 (solo rol `admin`)
 
@@ -310,7 +313,7 @@ Reglas de estado:
 | `PATCH /admin/buses/:id/estado` | `{ estado: 'disponible' \| 'mantenimiento' \| 'inactivo' }` | 200 `Bus` | 400, 404, 409 `BUS_CON_VIAJES` |
 | `DELETE /admin/buses/:id` | — | 204 | 404, 409 `BUS_CON_VIAJES` |
 | `PUT /admin/conductores/:id` | `ConductorDatos` (igual que al crear) | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_DUPLICADO` |
-| `PATCH /admin/conductores/:id/estado` | `{ estado: 'disponible' \| 'inactivo' }` | 200 `Conductor` | 400 (licencia vencida), 404, 409 `CONDUCTOR_CON_VIAJES` |
+| `PATCH /admin/conductores/:id/estado` | `{ estado: 'disponible' \| 'inactivo' }` | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_CON_VIAJES` |
 | `DELETE /admin/conductores/:id` | — | 204 | 404, 409 `CONDUCTOR_CON_VIAJES` |
 
 - `BUS_CON_VIAJES` / `CONDUCTOR_CON_VIAJES`: tiene viajes programados que aún no salen; no se
@@ -327,7 +330,7 @@ Reglas de estado:
 | 409 | `VIAJE_NO_CANCELABLE` | El viaje ya salió o ya estaba cancelado. |
 | 409 | `BUS_CON_VIAJES` | El bus tiene viajes programados. |
 | 409 | `CONDUCTOR_CON_VIAJES` | El conductor tiene viajes programados. |
-| 409 | `CONDUCTOR_DUPLICADO` | Ya existe un conductor con esa cédula. |
+| 409 | `CONDUCTOR_DUPLICADO` | Ya existe un conductor con ese documento (cédula). |
 
 ### Mapa de sillas con capacidad impar (solo presentación)
 Si la capacidad es impar, la silla 1 va sola en la primera fila, a la derecha (junto a la puerta),

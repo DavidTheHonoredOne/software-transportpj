@@ -19,7 +19,7 @@ const validadores: Record<CampoBus, (v: string) => string | undefined> = {
   capacidad: (v) => {
     const n = Number(v)
     return !v || !Number.isInteger(n) || n < CAPACIDAD_MIN || n > CAPACIDAD_MAX
-      ? `El bus debe tener entre ${CAPACIDAD_MIN} y ${CAPACIDAD_MAX} sillas.`
+      ? `De ${CAPACIDAD_MIN} a ${CAPACIDAD_MAX} sillas`
       : undefined
   },
 }
@@ -123,7 +123,7 @@ export function FormularioBus({ buses, onCerrar, onOcupado }: FormularioBusProps
             conError={Boolean(errores.numero)}
           />
         </Campo>
-        <Campo etiqueta="Número de sillas" htmlFor="bus-capacidad" error={errores.capacidad} ayuda={`De ${CAPACIDAD_MIN} a ${CAPACIDAD_MAX}.`}>
+        <Campo etiqueta="Número de sillas" htmlFor="bus-capacidad" error={errores.capacidad} ayuda={`Entre ${CAPACIDAD_MIN} y ${CAPACIDAD_MAX} sillas.`}>
           <Entrada
             id="bus-capacidad"
             type="number"

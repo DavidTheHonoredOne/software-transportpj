@@ -11,10 +11,13 @@ const colores = {
   naranja: 'bg-[#f79009]',
 }
 
-/** Fila de 4 indicadores con una barra de color a la izquierda. */
+/** En pantallas anchas, una sola fila con tantas columnas como indicadores (de 2 a 4). */
+const COLUMNAS_XL: Record<number, string> = { 2: 'xl:grid-cols-2', 3: 'xl:grid-cols-3', 4: 'xl:grid-cols-4' }
+
+/** Fila de indicadores con una barra de color a la izquierda. */
 export function TarjetasResumen({ datos }: { datos: DatoResumen[] }) {
   return (
-    <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <ul className={`grid gap-4 sm:grid-cols-2 ${COLUMNAS_XL[datos.length] ?? 'xl:grid-cols-4'}`}>
       {datos.map((d) => (
         <li key={d.texto} className="flex items-center gap-4 rounded-tarjeta border border-borde bg-white px-5 py-4">
           <span className={`h-10 w-2 shrink-0 rounded-full ${colores[d.color]}`} aria-hidden="true" />

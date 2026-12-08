@@ -83,11 +83,7 @@ export function FilaViaje({
             >
               Cancelar viaje
             </button>
-          ) : (
-            <span className="text-gris-claro" aria-label="Sin acciones">
-              —
-            </span>
-          )}
+          ) : null}
         </td>
       )}
     </tr>

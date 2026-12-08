@@ -13,12 +13,12 @@ import { iniciales } from '@/lib/formato'
 import type { DetallesCruce, ViajeAdmin } from '@/types'
 import { AvisoCruce } from '../componentes/AvisoCruce'
 import { AvisoOcupado } from '../componentes/AvisoOcupado'
-import { DisponibilidadDia, type FilaAgenda } from '../componentes/DisponibilidadDia'
 import { EncabezadoPagina } from '../componentes/EncabezadoPagina'
+import type { DatosFilaTablero, ViajeTablero } from '../componentes/FilaTablero'
 import { ResumenViaje } from '../componentes/ResumenViaje'
 import { SelectorHora } from '../componentes/SelectorHora'
 import { SugerenciasHora } from '../componentes/SugerenciasHora'
-import { rangoLargo } from '../etiquetasAgenda'
+import { TableroDisponibilidad, type PestanaTablero, type PieTablero } from '../componentes/TableroDisponibilidad'
 import {
   esDetallesCruce,
   seSolapan,
@@ -28,6 +28,7 @@ import {
   useRutasAdmin,
   useViajesAdmin,
 } from '../hooks/useAdmin'
+import { HORA_INICIO, LIMITE_LIBRE, rangoFrase } from '../tablero'
 import { estadoDeViaje, horaLegible, minutosDeHora, minutosDelDia } from '../utilidades'
 
 const DIA = 24 * 60
@@ -43,6 +44,7 @@ const HORA_CAMPO = /^([01]\d|2[0-3]):[0-5]\d$/
 /** Siguiente cuarto de hora estrictamente posterior a `min` */
 const siguienteCuarto = (min: number) => Math.floor(min / 15) * 15 + 15
 
+// Las horas terminan en "a. m."/"p. m.": ese punto cierra la frase (sin "..").
 const ahoraEnMinutos = () => {
   const d = dayjs().tz(ZONA_COLOMBIA)
   return d.hour() * 60 + d.minute()
@@ -185,7 +187,7 @@ export function AdminProgramarViaje() {
     if (!HORA_CAMPO.test(valor)) return 'Indica la hora de salida.'
     const actual = ahoraEnMinutos()
     if (fechaElegida === hoyIso() && minutosDeHora(valor) <= actual) {
-      return `Esa hora ya pasó. Elige una hora después de las ${horaLegible(actual)}.`
+      return `Esa hora ya pasó. Elige una hora después de las ${horaLegible(actual)}`
     }
     return undefined
   }
@@ -213,7 +215,7 @@ export function AdminProgramarViaje() {
     try {
       const creado = await programar.mutateAsync({ rutaId: ruta.id, fecha, hora, busId, conductorId })
       setExito({
-        texto: `Viaje programado: ${creado.origen} → ${creado.destino} el ${formatearFechaLarga(fecha)} a las ${formatearHora(creado.salida)}.`,
+        texto: `Viaje programado: ${creado.origen} → ${creado.destino} el ${formatearFechaLarga(fecha)} a las ${formatearHora(creado.salida)}`,
         detalle: `Bus N.º ${creado.busNumero} · ${creado.conductorNombre}`,
       })
     } catch (err) {
@@ -234,46 +236,114 @@ export function AdminProgramarViaje() {
     }
   }
 
-  const filas: FilaAgenda[] = []
-  if (bus) {
-    const suyos = viajesDeBus(bus.id)
-    filas.push({
-      sigla: 'BUS',
-      oscura: true,
-      titulo: `Bus N.º ${bus.numero}`,
-      subtitulo: `${bus.placa} · ${suyos.length} ${suyos.length === 1 ? 'viaje' : 'viajes'}`,
-      bloques: suyos.map((v) => ({ id: v.id, origen: v.origen, destino: v.destino, ...intervaloDe(v) })),
-      cruza: Boolean(choqueBus),
-      motivo: choqueBus ? `Se cruza con ${choqueBus.origen} → ${choqueBus.destino} (${formatearHora(choqueBus.salida)} a ${formatearHora(choqueBus.llegada)})` : undefined,
-    })
-  }
-  if (conductor) {
-    const suyos = viajesDeConductor(conductor.id)
-    filas.push({
-      sigla: iniciales(conductor.nombres, conductor.apellidos),
-      titulo: `${conductor.nombres} ${conductor.apellidos}`,
-      subtitulo: `Conductor · ${suyos.length} ${suyos.length === 1 ? 'viaje' : 'viajes'}`,
-      bloques: suyos.map((v) => ({ id: v.id, origen: v.origen, destino: v.destino, ...intervaloDe(v) })),
-      cruza: Boolean(choqueConductor),
-      motivo: choqueConductor
-        ? `Se cruza con ${choqueConductor.origen} → ${choqueConductor.destino} (${formatearHora(choqueConductor.salida)} a ${formatearHora(choqueConductor.llegada)})`
-        : undefined,
-    })
+  const cambiarFecha = (valor: string) => {
+    setFecha(valor)
+    limpiarAvisos()
+    // Si pasa a ser hoy y la hora elegida ya pasó, se avisa de una vez.
+    if (valor === hoyIso() && HORA_CAMPO.test(hora)) {
+      const errorHora = validarHora(hora, valor)
+      setErrores((p) => ({ ...p, hora: errorHora }))
+    } else if (errores.hora && !validarHora(hora, valor)) {
+      setErrores((p) => ({ ...p, hora: undefined }))
+    }
+    // El error se corrige en cuanto la fecha vuelve a ser válida, pero no se muestra letra por letra.
+    if (errores.fecha && !validarFecha(valor)) setErrores((p) => ({ ...p, fecha: undefined }))
   }
 
-  // Motivo escrito del viaje nuevo en la agenda
-  let motivoNuevo: { texto: string; cruza: boolean } | null = null
-  if (agendaLista && nuevo && bus && conductor) {
-    const partes = [
-      choqueBus && `el bus N.º ${bus.numero} está ocupado de ${formatearHora(choqueBus.salida)} a ${formatearHora(choqueBus.llegada)}`,
-      choqueConductor &&
-        `${conductor.nombres} ${conductor.apellidos} está ocupado de ${formatearHora(choqueConductor.salida)} a ${formatearHora(choqueConductor.llegada)}`,
-    ].filter(Boolean)
-    motivoNuevo = {
-      cruza: hayCruce,
-      texto: hayCruce
-        ? `Viaje nuevo (${rangoLargo(nuevo.inicio, nuevo.fin)}) no disponible: ${partes.join(' y ')}.`
-        : `Viaje nuevo (${rangoLargo(nuevo.inicio, nuevo.fin)}) sin cruces para el bus ni para el conductor.`,
+  /** Clic en el tablero: elige el bus o conductor y, si se hizo clic en la pista, pone esa hora. */
+  const elegirDesdeTablero = (pestana: PestanaTablero, id: string, minuto: number | null) => {
+    if (pestana === 'buses') {
+      setBusSel(id)
+      setErrores((p) => ({ ...p, busId: undefined }))
+    } else {
+      setConductorSel(id)
+      setErrores((p) => ({ ...p, conductorId: undefined }))
+    }
+    limpiarAvisos()
+    if (minuto === null) return
+    // Redondeada a 15 min, sin pasar del límite para que el viaje termine antes de las 10 p. m.
+    const limite = Math.floor((LIMITE_LIBRE - (ruta?.duracionMin ?? 0)) / 15) * 15
+    let m = Math.min(Math.round(minuto / 15) * 15, limite)
+    if (esHoy) m = Math.max(m, siguienteCuarto(ahoraEnMinutos()))
+    m = Math.max(m, HORA_INICIO)
+    if (m > limite) return // hoy ya no cabe el viaje antes de las 10 p. m.
+    setHora(aHoraCampo(m))
+    setErrores((p) => ({ ...p, hora: undefined }))
+  }
+
+  // Tablero de disponibilidad: los que tienen viajes ese día y el elegido aunque no tenga.
+  const viajesTexto = (n: number) => `${n} ${n === 1 ? 'viaje' : 'viajes'}`
+  const bloquesDe = (vs: ViajeAdmin[], extra: (v: ViajeAdmin) => string): ViajeTablero[] =>
+    vs.map((v) => ({ id: v.id, origen: v.origen, destino: v.destino, extra: extra(v), ...intervaloDe(v) }))
+
+  const filasBuses: DatosFilaTablero[] = buses
+    .filter((b) => b.id === busId || viajesDeBus(b.id).length > 0)
+    .map((b) => {
+      const suyos = viajesDeBus(b.id)
+      return {
+        id: b.id,
+        sigla: 'BUS',
+        titulo: `Bus N.º ${b.numero}`,
+        subtitulo: `${b.placa} · ${b.capacidad} sillas · ${viajesTexto(suyos.length)}`,
+        bloques: bloquesDe(suyos, (v) => `Conductor: ${v.conductorNombre}`),
+        elegida: b.id === busId,
+        cruza: b.id === busId && Boolean(choqueBus),
+      }
+    })
+  const filasConductores: DatosFilaTablero[] = conductores
+    .filter((c) => c.id === conductorId || viajesDeConductor(c.id).length > 0)
+    .map((c) => {
+      const suyos = viajesDeConductor(c.id)
+      return {
+        id: c.id,
+        sigla: iniciales(c.nombres, c.apellidos),
+        titulo: `${c.nombres} ${c.apellidos}`,
+        subtitulo: `Licencia ${c.licencia} · ${viajesTexto(suyos.length)}`,
+        bloques: bloquesDe(suyos, (v) => `Bus N.º ${v.busNumero}`),
+        elegida: c.id === conductorId,
+        cruza: c.id === conductorId && Boolean(choqueConductor),
+      }
+    })
+  const sinViajes = {
+    buses: buses.filter((b) => b.id !== busId && viajesDeBus(b.id).length === 0).length,
+    conductores: conductores.filter((c) => c.id !== conductorId && viajesDeConductor(c.id).length === 0).length,
+  }
+
+  // Pie del tablero: si el bus (o conductor) elegido está libre a la hora del viaje nuevo.
+  const pie: Record<PestanaTablero, PieTablero | null> = { buses: null, conductores: null }
+  if (agendaLista && fechaValida && nuevo) {
+    const rango = rangoFrase(nuevo.inicio, nuevo.fin)
+    const paraDia = esHoy ? 'para hoy' : `para ${formatearFechaLarga(fecha)}`
+    const libresTexto = (nombres: string[], ninguno: string) =>
+      nombres.length === 0
+        ? ninguno
+        : `Libres a esa hora: ${nombres.slice(0, 6).join(', ')}${nombres.length > 6 ? ` y ${nombres.length - 6} más` : ''}.`
+    if (bus) {
+      pie.buses = choqueBus
+        ? {
+            libre: false,
+            titulo: `Bus N.º ${bus.numero} no está libre de ${rango}`,
+            detalle: libresTexto(
+              buses.filter((b) => b.id !== bus.id && busOperativo(b.estado) && busLibre(b.id)).map((b) => `N.º ${b.numero}`),
+              'No hay otro bus libre a esa hora.',
+            ),
+          }
+        : { libre: true, titulo: `Bus N.º ${bus.numero} está libre de ${rango}`, detalle: `Puedes programar el viaje con este bus ${paraDia}.` }
+    }
+    if (conductor) {
+      const nombre = `${conductor.nombres} ${conductor.apellidos}`
+      pie.conductores = choqueConductor
+        ? {
+            libre: false,
+            titulo: `${nombre} no está libre de ${rango}`,
+            detalle: libresTexto(
+              conductores
+                .filter((c) => c.id !== conductor.id && c.estado !== 'inactivo' && conductorLibre(c.id))
+                .map((c) => `${c.nombres} ${c.apellidos}`),
+              'No hay otro conductor libre a esa hora.',
+            ),
+          }
+        : { libre: true, titulo: `${nombre} está libre de ${rango}`, detalle: `Puedes programar el viaje con este conductor ${paraDia}.` }
     }
   }
 
@@ -328,20 +398,7 @@ export function AdminProgramarViaje() {
                   type="date"
                   min={hoy}
                   value={fecha}
-                  onChange={(e) => {
-                    const valor = e.target.value
-                    setFecha(valor)
-                    limpiarAvisos()
-                    // Si pasa a ser hoy y la hora elegida ya pasó, se avisa de una vez.
-                    if (valor === hoyIso() && HORA_CAMPO.test(hora)) {
-                      const errorHora = validarHora(hora, valor)
-                      setErrores((p) => ({ ...p, hora: errorHora }))
-                    } else if (errores.hora && !validarHora(hora, valor)) {
-                      setErrores((p) => ({ ...p, hora: undefined }))
-                    }
-                    // El error se corrige en cuanto la fecha vuelve a ser válida, pero no se muestra letra por letra.
-                    if (errores.fecha && !validarFecha(e.target.value)) setErrores((p) => ({ ...p, fecha: undefined }))
-                  }}
+                  onChange={(e) => cambiarFecha(e.target.value)}
                   onBlur={(e) => setErrores((p) => ({ ...p, fecha: validarFecha(e.target.value) }))}
                   conError={Boolean(errores.fecha)}
                 />
@@ -350,7 +407,7 @@ export function AdminProgramarViaje() {
                 etiqueta="Hora de salida"
                 htmlFor="viaje-hora"
                 error={errores.hora}
-                ayuda={esHoy ? `Es hoy: elige una hora después de las ${horaLegible(ahora)}.` : 'Hora, minutos y a. m./p. m.'}
+                ayuda={esHoy ? `Es hoy: elige una hora después de las ${horaLegible(ahora)}` : 'Hora, minutos y a. m./p. m.'}
               >
                 <SelectorHora
                   id="viaje-hora"
@@ -559,13 +616,19 @@ export function AdminProgramarViaje() {
         {viajesQuery.isError ? (
           <Aviso titulo="No pudimos cargar la agenda del día">{leerErrorApi(viajesQuery.error).mensaje}</Aviso>
         ) : (
-          <DisponibilidadDia
-            fechaTexto={fechaValida ? `${formatearFechaLarga(fecha)}${esHoy ? ' · hoy' : ''}` : 'Elige una fecha válida'}
-            filas={agendaLista ? filas : []}
-            nuevo={agendaLista && nuevo && ruta ? { ...nuevo, origen: ruta.origen, destino: ruta.destino } : null}
-            motivoNuevo={motivoNuevo}
+          <TableroDisponibilidad
+            fecha={fechaValida ? fecha : ''}
+            hoy={hoy}
+            onCambiarFecha={cambiarFecha}
+            cargando={!agendaLista}
             actualizando={viajesQuery.isFetching && agendaLista}
+            buses={agendaLista ? filasBuses : []}
+            conductores={agendaLista ? filasConductores : []}
+            sinViajes={sinViajes}
+            nuevo={agendaLista && nuevo && ruta ? { ...nuevo, origen: ruta.origen, destino: ruta.destino } : null}
+            pie={pie}
             ahora={esHoy ? ahora : null}
+            onElegir={elegirDesdeTablero}
           />
         )}
       </div>

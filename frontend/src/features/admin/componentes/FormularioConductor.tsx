@@ -5,13 +5,12 @@ import { Boton } from '@/components/Boton'
 import { Campo } from '@/components/Campo'
 import { Entrada } from '@/components/Entrada'
 import { Selector } from '@/components/Selector'
-import { hoyIso } from '@/lib/fechas'
+import { capacidadesAdmin } from '@/config'
 import { emitirToast } from '@/lib/toasts'
 import type { Conductor, ConductorDatos } from '@/types'
 import { useActualizarConductor, useCrearConductor } from '../hooks/useAdmin'
-import { marcarSiNoExiste } from '../hooks/useDisponiblePronto'
 
-type CampoConductor = 'nombres' | 'apellidos' | 'cedula' | 'licencia' | 'licenciaVence' | 'celular'
+type CampoConductor = 'nombres' | 'apellidos' | 'cedula' | 'licencia' | 'celular'
 type Valores = Record<CampoConductor, string>
 type Errores = Partial<Record<CampoConductor, string>>
 
@@ -46,10 +45,9 @@ export function FormularioConductor({ conductores, editando, onCerrar, onOcupado
   const [valores, setValores] = useState<Valores>(() => ({
     nombres: editando?.nombres ?? '',
     apellidos: editando?.apellidos ?? '',
-    cedula: editando?.cedula ?? '',
+    cedula: editando?.documento ?? '',
     licencia: editando?.licencia ?? 'C2',
-    licenciaVence: editando?.licenciaVence ?? '',
-    celular: editando?.celular ? formatearCelular(editando.celular) : '',
+    celular: editando?.telefono ? formatearCelular(editando.telefono) : '',
   }))
   const [errores, setErrores] = useState<Errores>({})
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null)
@@ -62,14 +60,12 @@ export function FormularioConductor({ conductores, editando, onCerrar, onOcupado
         return v.trim().length < 2 ? 'Escribe los apellidos del conductor.' : undefined
       case 'cedula':
         if (!/^\d{6,10}$/.test(v)) return 'La cédula debe tener de 6 a 10 números.'
-        return conductores.some((c) => c.cedula === v && c.id !== editando?.id)
+        // La cédula repetida hoy solo la validan los mocks (el backend real no devuelve el documento).
+        return capacidadesAdmin.validarDocumentoConductor && conductores.some((c) => c.documento === v && c.id !== editando?.id)
           ? 'Ya hay un conductor registrado con esa cédula.'
           : undefined
       case 'licencia':
         return CATEGORIAS_LICENCIA.some((c) => c.valor === v) ? undefined : 'Elige la categoría de la licencia.'
-      case 'licenciaVence':
-        if (!v) return 'Indica hasta cuándo es válida la licencia.'
-        return v < hoyIso() ? 'La licencia está vencida: no se puede registrar.' : undefined
       case 'celular':
         return /^3\d{9}$/.test(soloDigitos(v)) ? undefined : 'El celular debe tener 10 números y empezar por 3.'
     }
@@ -92,13 +88,13 @@ export function FormularioConductor({ conductores, editando, onCerrar, onOcupado
     setErrores(locales)
     if (Object.keys(locales).length > 0) return
 
+    // Cédula y celular viajan como `documento` y `telefono`, los campos que recibe el backend.
     const datos: ConductorDatos = {
       nombres: valores.nombres.trim(),
       apellidos: valores.apellidos.trim(),
       licencia: valores.licencia,
-      cedula: valores.cedula,
-      licenciaVence: valores.licenciaVence,
-      celular: formatearCelular(valores.celular),
+      documento: valores.cedula,
+      telefono: soloDigitos(valores.celular),
     }
     onOcupado(true)
     try {
@@ -111,17 +107,14 @@ export function FormularioConductor({ conductores, editando, onCerrar, onOcupado
       }
       onCerrar()
     } catch (err) {
-      if (editando && marcarSiNoExiste('editarConductor', err)) {
-        // La opción "Editar" desaparece del menú y la página muestra un solo aviso.
-        onCerrar()
-        return
-      }
       const error = leerErrorApi(err)
       const detalles = error.detalles ?? {}
       const nuevos: Errores = {}
       for (const campo of Object.keys(valores) as CampoConductor[]) {
         if (typeof detalles[campo] === 'string') nuevos[campo] = detalles[campo] as string
       }
+      if (typeof detalles.documento === 'string') nuevos.cedula = detalles.documento
+      if (typeof detalles.telefono === 'string') nuevos.celular = detalles.telefono
       if (error.codigo === 'CONDUCTOR_DUPLICADO') nuevos.cedula = error.mensaje
       setErrores(nuevos)
       if (Object.keys(nuevos).length === 0) setErrorGeneral(error.mensaje)
@@ -162,34 +155,21 @@ export function FormularioConductor({ conductores, editando, onCerrar, onOcupado
         />
       </Campo>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Campo etiqueta="Categoría de licencia" htmlFor="cond-licencia" error={errores.licencia}>
-          <Selector
-            id="cond-licencia"
-            value={valores.licencia}
-            onChange={(e) => cambiar('licencia', e.target.value)}
-            onBlur={() => alSalir('licencia')}
-            conError={Boolean(errores.licencia)}
-          >
-            {CATEGORIAS_LICENCIA.map((c) => (
-              <option key={c.valor} value={c.valor} title={c.texto}>
-                {c.valor}
-              </option>
-            ))}
-          </Selector>
-        </Campo>
-        <Campo etiqueta="Vence" htmlFor="cond-vence" error={errores.licenciaVence}>
-          <Entrada
-            id="cond-vence"
-            type="date"
-            min={hoyIso()}
-            value={valores.licenciaVence}
-            onChange={(e) => cambiar('licenciaVence', e.target.value)}
-            onBlur={() => alSalir('licenciaVence')}
-            conError={Boolean(errores.licenciaVence)}
-          />
-        </Campo>
-      </div>
+      <Campo etiqueta="Categoría de licencia" htmlFor="cond-licencia" error={errores.licencia}>
+        <Selector
+          id="cond-licencia"
+          value={valores.licencia}
+          onChange={(e) => cambiar('licencia', e.target.value)}
+          onBlur={() => alSalir('licencia')}
+          conError={Boolean(errores.licencia)}
+        >
+          {CATEGORIAS_LICENCIA.map((c) => (
+            <option key={c.valor} value={c.valor} title={c.texto}>
+              {c.valor}
+            </option>
+          ))}
+        </Selector>
+      </Campo>
       <p className="-mt-2 text-[13px] text-gris">
         {CATEGORIAS_LICENCIA.find((c) => c.valor === valores.licencia)?.texto}
       </p>

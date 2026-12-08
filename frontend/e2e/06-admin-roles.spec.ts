@@ -228,7 +228,6 @@ test.describe('Fase 2.6: Administración, control de roles (403) y validaciones 
     await page.locator('#cond-apellidos').fill(apellidoCond)
     await page.locator('#cond-cedula').fill(`9${tag}`.slice(0, 10))
     await page.locator('#cond-licencia').selectOption('C3')
-    await page.locator('#cond-vence').fill(fechaColombiaMasDias(365))
     await page.locator('#cond-celular').fill(`310${tag.slice(0, 7)}`)
     await page.getByRole('button', { name: 'Guardar conductor' }).click()
 

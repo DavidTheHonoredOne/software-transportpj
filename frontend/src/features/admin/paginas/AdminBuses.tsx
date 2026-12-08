@@ -3,24 +3,23 @@ import { leerErrorApi } from '@/api/client'
 import { Aviso } from '@/components/Aviso'
 import { Boton } from '@/components/Boton'
 import { Icono } from '@/components/Icono'
+import { capacidadesAdmin } from '@/config'
 import { emitirToast } from '@/lib/toasts'
 import type { Bus, EstadoBusManual } from '@/types'
-import { AvisoAccionesPendientes } from '../componentes/AvisoAccionesPendientes'
 import { Buscador } from '../componentes/Buscador'
 import { CeldaProximoViaje } from '../componentes/CeldaProximoViaje'
 import { EncabezadoPagina } from '../componentes/EncabezadoPagina'
 import { EsqueletoLista } from '../componentes/EsqueletoLista'
 import { ESTADOS_BUS } from '../componentes/estadosFlota'
-import { FiltroEstados } from '../componentes/FiltroEstados'
+import { FiltroEstados, type OpcionFiltro } from '../componentes/FiltroEstados'
 import { FormularioBus } from '../componentes/FormularioBus'
 import { InsigniaEstado } from '../componentes/InsigniaEstado'
 import { MenuAcciones, type AccionMenu } from '../componentes/MenuAcciones'
 import { ModalConfirmar } from '../componentes/ModalConfirmar'
 import { PanelLateral } from '../componentes/PanelLateral'
 import { PlacaBus } from '../componentes/PlacaBus'
-import { TarjetasResumen } from '../componentes/TarjetasResumen'
+import { TarjetasResumen, type DatoResumen } from '../componentes/TarjetasResumen'
 import { useBusesAdmin, useCambiarEstadoBus, useEliminarBus } from '../hooks/useAdmin'
-import { marcarSiNoExiste, useAccionesNoDisponibles } from '../hooks/useDisponiblePronto'
 
 type Filtro = 'todos' | 'operando' | 'mantenimiento' | 'inactivo'
 const OPERANDO = new Set(['disponible', 'con_viaje', 'en_viaje'])
@@ -36,7 +35,6 @@ export function AdminBuses() {
   const busesQuery = useBusesAdmin()
   const cambiarEstado = useCambiarEstadoBus()
   const eliminar = useEliminarBus()
-  const noDisponibles = useAccionesNoDisponibles()
 
   const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<Filtro>('todos')
@@ -49,16 +47,37 @@ export function AdminBuses() {
   const buses = useMemo(() => busesQuery.data ?? [], [busesQuery.data])
   const cuenta = (f: (b: Bus) => boolean) => buses.filter(f).length
 
+  // Filtros y tarjetas de estados manuales solo si hay algún bus en ese estado.
+  const enMantenimiento = cuenta((b) => b.estado === 'mantenimiento')
+  const inactivos = cuenta((b) => b.estado === 'inactivo')
+  const opcionesFiltro: OpcionFiltro<Filtro>[] = [
+    { id: 'todos', texto: 'Todos' },
+    { id: 'operando', texto: 'Operando' },
+    ...(enMantenimiento > 0 ? [{ id: 'mantenimiento' as const, texto: 'Mantenimiento' }] : []),
+    ...(inactivos > 0 ? [{ id: 'inactivo' as const, texto: 'Inactivos' }] : []),
+  ]
+  // Sin estados manuales, "Operando" sería lo mismo que "Todos": no hay filtros.
+  const hayFiltros = opcionesFiltro.length > 2
+  const filtroActivo: Filtro = hayFiltros && opcionesFiltro.some((o) => o.id === filtro) ? filtro : 'todos'
+
   const texto = busqueda.trim().toLowerCase().replace(/[\s-]/g, '')
   const visibles = buses.filter((b) => {
     const coincide = !texto || b.numero.toLowerCase().includes(texto) || b.placa.toLowerCase().replace('-', '').includes(texto)
     const enFiltro =
-      filtro === 'todos' || (filtro === 'operando' ? OPERANDO.has(b.estado) : b.estado === filtro)
+      filtroActivo === 'todos' || (filtroActivo === 'operando' ? OPERANDO.has(b.estado) : b.estado === filtroActivo)
     return coincide && enFiltro
   })
 
+  const tarjetas: DatoResumen[] = [
+    { valor: buses.length, texto: 'Buses registrados', color: 'oscuro' },
+    { valor: cuenta((b) => b.estado === 'disponible'), texto: 'Disponibles', color: 'verde' },
+    { valor: cuenta((b) => b.estado === 'con_viaje' || b.estado === 'en_viaje'), texto: 'Con viaje o en ruta', color: 'azul' },
+  ]
+  if (enMantenimiento + inactivos > 0) {
+    tarjetas.push({ valor: enMantenimiento + inactivos, texto: 'Mantenimiento o inactivos', color: 'naranja' })
+  }
+
   const mostrarProximo = buses.some((b) => b.proximoViaje !== undefined)
-  const mostrarAcciones = !(noDisponibles.has('estadoBus') && noDisponibles.has('eliminarBus'))
 
   const ponerEstado = (bus: Bus, estado: EstadoBusManual) => {
     setErrorAccion(null)
@@ -66,9 +85,7 @@ export function AdminBuses() {
       { id: bus.id, estado },
       {
         onSuccess: () => emitirToast(`El bus ${TEXTO_ESTADO[estado]}.`),
-        onError: (e) => {
-          if (!marcarSiNoExiste('estadoBus', e)) setErrorAccion(`Bus N.º ${bus.numero}: ${leerErrorApi(e).mensaje}`)
-        },
+        onError: (e) => setErrorAccion(`Bus N.º ${bus.numero}: ${leerErrorApi(e).mensaje}`),
       },
     )
   }
@@ -80,20 +97,14 @@ export function AdminBuses() {
         emitirToast('Bus eliminado.')
         setAEliminar(null)
       },
-      onError: (e) => {
-        if (marcarSiNoExiste('eliminarBus', e)) {
-          setAEliminar(null)
-          return
-        }
-        setErrorEliminar(leerErrorApi(e).mensaje)
-      },
+      onError: (e) => setErrorEliminar(leerErrorApi(e).mensaje),
     })
   }
 
-  // Las acciones que el servidor aún no tiene no se muestran (hay un solo aviso arriba de la tabla).
+  // Solo las acciones que el servidor permite (ver capacidadesAdmin en src/config.ts).
   const accionesDe = (bus: Bus): AccionMenu[] => {
     const acciones: AccionMenu[] = []
-    if (!noDisponibles.has('estadoBus')) {
+    if (capacidadesAdmin.estadoBus) {
       if (bus.estado === 'mantenimiento') {
         acciones.push({ texto: 'Marcar disponible', icono: 'check', onElegir: () => ponerEstado(bus, 'disponible') })
       } else if (bus.estado !== 'inactivo') {
@@ -105,7 +116,7 @@ export function AdminBuses() {
           : { texto: 'Desactivar', icono: 'x', onElegir: () => ponerEstado(bus, 'inactivo') },
       )
     }
-    if (noDisponibles.has('eliminarBus')) return acciones
+    if (!capacidadesAdmin.eliminarBus) return acciones
     acciones.push({
       texto: 'Eliminar',
       icono: 'basura',
@@ -118,6 +129,7 @@ export function AdminBuses() {
     })
     return acciones
   }
+  const mostrarAcciones = visibles.some((b) => accionesDe(b).length > 0)
 
   return (
     <div className="mx-auto w-full max-w-[1140px]">
@@ -137,17 +149,8 @@ export function AdminBuses() {
       />
 
       <div className="mt-6">
-        <TarjetasResumen
-          datos={[
-            { valor: buses.length, texto: 'Buses registrados', color: 'oscuro' },
-            { valor: cuenta((b) => b.estado === 'disponible'), texto: 'Disponibles', color: 'verde' },
-            { valor: cuenta((b) => b.estado === 'con_viaje' || b.estado === 'en_viaje'), texto: 'Con viaje o en ruta', color: 'azul' },
-            { valor: cuenta((b) => b.estado === 'mantenimiento' || b.estado === 'inactivo'), texto: 'Mantenimiento o inactivos', color: 'naranja' },
-          ]}
-        />
+        <TarjetasResumen datos={tarjetas} />
       </div>
-
-      <AvisoAccionesPendientes acciones={['estadoBus', 'eliminarBus']} />
 
       {errorAccion && (
         <Aviso className="mt-5" titulo="No se pudo cambiar el estado">
@@ -158,17 +161,14 @@ export function AdminBuses() {
       <section className="mt-5 rounded-tarjeta border border-borde bg-white" aria-busy={busesQuery.isPending}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde p-4">
           <Buscador id="buscar-bus" texto="Buscar por número o placa" valor={busqueda} onCambiar={setBusqueda} />
-          <FiltroEstados
-            etiqueta="Filtrar buses por estado"
-            valor={filtro}
-            onCambiar={setFiltro}
-            opciones={[
-              { id: 'todos', texto: 'Todos' },
-              { id: 'operando', texto: 'Operando' },
-              { id: 'mantenimiento', texto: 'Mantenimiento' },
-              { id: 'inactivo', texto: 'Inactivos' },
-            ]}
-          />
+          {hayFiltros && (
+            <FiltroEstados
+              etiqueta="Filtrar buses por estado"
+              valor={filtroActivo}
+              onCambiar={setFiltro}
+              opciones={opcionesFiltro}
+            />
+          )}
         </div>
 
         {busesQuery.isPending && (
@@ -242,7 +242,8 @@ export function AdminBuses() {
 
       <p className="mt-4 text-xs text-gris">
         &quot;Disponible&quot;, &quot;Con viaje asignado&quot; y &quot;En viaje&quot; los calcula el sistema según los
-        viajes programados. &quot;Mantenimiento&quot; e &quot;Inactivo&quot; los pone el administrador.
+        viajes programados.
+        {capacidadesAdmin.estadoBus && <> &quot;Mantenimiento&quot; e &quot;Inactivo&quot; los pone el administrador.</>}
       </p>
 
       <PanelLateral

@@ -3,10 +3,10 @@ import { leerErrorApi } from '@/api/client'
 import { Aviso } from '@/components/Aviso'
 import { Boton } from '@/components/Boton'
 import { Icono } from '@/components/Icono'
+import { capacidadesAdmin } from '@/config'
 import { iniciales } from '@/lib/formato'
 import { emitirToast } from '@/lib/toasts'
 import type { Conductor } from '@/types'
-import { AvisoAccionesPendientes } from '../componentes/AvisoAccionesPendientes'
 import { Buscador } from '../componentes/Buscador'
 import { CeldaProximoViaje } from '../componentes/CeldaProximoViaje'
 import { EncabezadoPagina } from '../componentes/EncabezadoPagina'
@@ -18,23 +18,15 @@ import { InsigniaEstado } from '../componentes/InsigniaEstado'
 import { MenuAcciones, type AccionMenu } from '../componentes/MenuAcciones'
 import { ModalConfirmar } from '../componentes/ModalConfirmar'
 import { PanelLateral } from '../componentes/PanelLateral'
-import { TarjetasResumen } from '../componentes/TarjetasResumen'
+import { TarjetasResumen, type DatoResumen } from '../componentes/TarjetasResumen'
 import { useCambiarEstadoConductor, useConductoresAdmin, useEliminarConductor } from '../hooks/useAdmin'
-import { marcarSiNoExiste, useAccionesNoDisponibles } from '../hooks/useDisponiblePronto'
-import { diasHasta } from '../utilidades'
 
 type Filtro = 'todos' | 'activos' | 'inactivos'
-const DIAS_AVISO_LICENCIA = 30
 
-/** "Al día", "Vence en 21 días" o "Vencida" según `licenciaVence` (Admin v2). */
-function estadoLicencia(c: Conductor): { texto: string; clase: string; alerta: boolean } | null {
-  if (!c.licenciaVence) return null
-  const dias = diasHasta(c.licenciaVence)
-  if (dias < 0) return { texto: 'Vencida', clase: 'text-rojo', alerta: true }
-  if (dias <= DIAS_AVISO_LICENCIA) {
-    return { texto: dias === 0 ? 'Vence hoy' : `Vence en ${dias} ${dias === 1 ? 'día' : 'días'}`, clase: 'text-[#c4320a]', alerta: true }
-  }
-  return { texto: 'Al día', clase: 'text-verde', alerta: false }
+/** "3105550101" → "310 555 0101" */
+const formatearTelefono = (t: string) => {
+  const d = t.replace(/\D/g, '')
+  return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : t
 }
 
 const viajesHoyTexto = (n: number) => (n === 0 ? 'Sin viajes hoy' : `${n} ${n === 1 ? 'viaje' : 'viajes'} hoy`)
@@ -44,7 +36,6 @@ export function AdminConductores() {
   const conductoresQuery = useConductoresAdmin()
   const cambiarEstado = useCambiarEstadoConductor()
   const eliminar = useEliminarConductor()
-  const noDisponibles = useAccionesNoDisponibles()
 
   const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<Filtro>('todos')
@@ -58,13 +49,28 @@ export function AdminConductores() {
   const conductores = useMemo(() => conductoresQuery.data ?? [], [conductoresQuery.data])
   const cuenta = (f: (c: Conductor) => boolean) => conductores.filter(f).length
 
+  // Lo que se muestra depende de los datos que envía el servidor: sin dato, no hay columna, filtro ni tarjeta.
+  const inactivos = cuenta((c) => c.estado === 'inactivo')
+  const hayDocumento = conductores.some((c) => Boolean(c.documento))
+  const hayProximo = conductores.some((c) => c.proximoViaje !== undefined)
+  // Sin conductores inactivos, "Activos" sería lo mismo que "Todos": no hay filtros.
+  const filtroActivo: Filtro = inactivos > 0 ? filtro : 'todos'
+
   const texto = busqueda.trim().toLowerCase()
+  const digitos = texto.replace(/\D/g, '')
   const visibles = conductores.filter((c) => {
     const coincide =
-      !texto || `${c.nombres} ${c.apellidos}`.toLowerCase().includes(texto) || (c.cedula ?? '').includes(texto.replace(/\D/g, '') || '§')
-    const enFiltro = filtro === 'todos' || (filtro === 'inactivos' ? c.estado === 'inactivo' : c.estado !== 'inactivo')
+      !texto || `${c.nombres} ${c.apellidos}`.toLowerCase().includes(texto) || (Boolean(digitos) && (c.documento ?? '').includes(digitos))
+    const enFiltro = filtroActivo === 'todos' || (filtroActivo === 'inactivos' ? c.estado === 'inactivo' : c.estado !== 'inactivo')
     return coincide && enFiltro
   })
+
+  const tarjetas: DatoResumen[] = [
+    { valor: conductores.length, texto: 'Conductores', color: 'oscuro' },
+    { valor: cuenta((c) => c.estado === 'disponible'), texto: 'Disponibles', color: 'verde' },
+    { valor: cuenta((c) => c.estado === 'con_viaje' || c.estado === 'en_viaje'), texto: 'Con viaje o en ruta', color: 'azul' },
+  ]
+  if (inactivos > 0) tarjetas.push({ valor: inactivos, texto: 'Inactivos', color: 'naranja' })
 
   const nombre = (c: Conductor) => `${c.nombres} ${c.apellidos}`
 
@@ -74,9 +80,7 @@ export function AdminConductores() {
       { id: c.id, estado },
       {
         onSuccess: () => emitirToast(estado === 'inactivo' ? 'Conductor desactivado.' : 'Conductor reactivado.'),
-        onError: (e) => {
-          if (!marcarSiNoExiste('estadoConductor', e)) setErrorAccion(`${nombre(c)}: ${leerErrorApi(e).mensaje}`)
-        },
+        onError: (e) => setErrorAccion(`${nombre(c)}: ${leerErrorApi(e).mensaje}`),
       },
     )
   }
@@ -88,28 +92,22 @@ export function AdminConductores() {
         emitirToast('Conductor eliminado.')
         setAEliminar(null)
       },
-      onError: (e) => {
-        if (marcarSiNoExiste('eliminarConductor', e)) {
-          setAEliminar(null)
-          return
-        }
-        setErrorEliminar(leerErrorApi(e).mensaje)
-      },
+      onError: (e) => setErrorEliminar(leerErrorApi(e).mensaje),
     })
   }
 
-  // Las acciones que el servidor aún no tiene no se muestran (hay un solo aviso arriba de la tabla).
+  // Solo las acciones que el servidor permite (ver capacidadesAdmin en src/config.ts).
   const accionesDe = (c: Conductor): AccionMenu[] => {
     const acciones: AccionMenu[] = []
-    if (!noDisponibles.has('editarConductor')) acciones.push({ texto: 'Editar', icono: 'editar', onElegir: () => setPanel(c) })
-    if (!noDisponibles.has('estadoConductor')) {
+    if (capacidadesAdmin.editarConductor) acciones.push({ texto: 'Editar', icono: 'editar', onElegir: () => setPanel(c) })
+    if (capacidadesAdmin.estadoConductor) {
       acciones.push(
         c.estado === 'inactivo'
           ? { texto: 'Reactivar', icono: 'check', onElegir: () => ponerEstado(c, 'disponible') }
           : { texto: 'Desactivar', icono: 'x', onElegir: () => ponerEstado(c, 'inactivo') },
       )
     }
-    if (!noDisponibles.has('eliminarConductor')) {
+    if (capacidadesAdmin.eliminarConductor) {
       acciones.push({
         texto: 'Eliminar',
         icono: 'basura',
@@ -123,7 +121,7 @@ export function AdminConductores() {
     }
     return acciones
   }
-  const mostrarAcciones = !(['editarConductor', 'estadoConductor', 'eliminarConductor'] as const).every((a) => noDisponibles.has(a))
+  const mostrarAcciones = visibles.some((c) => accionesDe(c).length > 0)
 
   const editando = panel !== null && panel !== 'nuevo' ? panel : null
 
@@ -145,17 +143,8 @@ export function AdminConductores() {
       />
 
       <div className="mt-6">
-        <TarjetasResumen
-          datos={[
-            { valor: conductores.length, texto: 'Conductores', color: 'oscuro' },
-            { valor: cuenta((c) => c.estado === 'disponible'), texto: 'Disponibles', color: 'verde' },
-            { valor: cuenta((c) => c.estado === 'con_viaje' || c.estado === 'en_viaje'), texto: 'Con viaje o en ruta', color: 'azul' },
-            { valor: cuenta((c) => Boolean(estadoLicencia(c)?.alerta)), texto: 'Licencia por vencer o vencida', color: 'naranja' },
-          ]}
-        />
+        <TarjetasResumen datos={tarjetas} />
       </div>
-
-      <AvisoAccionesPendientes acciones={['editarConductor', 'estadoConductor', 'eliminarConductor']} />
 
       {errorAccion && (
         <Aviso className="mt-5" titulo="No se pudo cambiar el estado">
@@ -165,17 +154,24 @@ export function AdminConductores() {
 
       <section className="mt-5 rounded-tarjeta border border-borde bg-white" aria-busy={conductoresQuery.isPending}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde p-4">
-          <Buscador id="buscar-conductor" texto="Buscar por nombre o cédula" valor={busqueda} onCambiar={setBusqueda} />
-          <FiltroEstados
-            etiqueta="Filtrar conductores por estado"
-            valor={filtro}
-            onCambiar={setFiltro}
-            opciones={[
-              { id: 'todos', texto: 'Todos' },
-              { id: 'activos', texto: 'Activos' },
-              { id: 'inactivos', texto: 'Inactivos' },
-            ]}
+          <Buscador
+            id="buscar-conductor"
+            texto={hayDocumento ? 'Buscar por nombre o cédula' : 'Buscar por nombre'}
+            valor={busqueda}
+            onCambiar={setBusqueda}
           />
+          {inactivos > 0 && (
+            <FiltroEstados
+              etiqueta="Filtrar conductores por estado"
+              valor={filtroActivo}
+              onCambiar={setFiltro}
+              opciones={[
+                { id: 'todos', texto: 'Todos' },
+                { id: 'activos', texto: 'Activos' },
+                { id: 'inactivos', texto: 'Inactivos' },
+              ]}
+            />
+          )}
         </div>
 
         {conductoresQuery.isPending && (
@@ -201,7 +197,7 @@ export function AdminConductores() {
                 <tr className="text-xs font-bold tracking-wide text-gris uppercase">
                   <th scope="col" className="px-5 py-3.5">Conductor</th>
                   <th scope="col" className="px-3 py-3.5">Licencia</th>
-                  <th scope="col" className="px-3 py-3.5">Próximo viaje</th>
+                  <th scope="col" className="px-3 py-3.5">{hayProximo ? 'Próximo viaje' : 'Viajes hoy'}</th>
                   <th scope="col" className="px-3 py-3.5">Estado</th>
                   {mostrarAcciones && <th scope="col" className="px-5 py-3.5 text-right">Acciones</th>}
                 </tr>
@@ -209,8 +205,9 @@ export function AdminConductores() {
               <tbody className="escalonado">
                 {visibles.map((c) => {
                   const e = ESTADOS_CONDUCTOR[c.estado] ?? ESTADOS_CONDUCTOR.disponible
-                  const licencia = estadoLicencia(c)
-                  const contacto = [c.cedula && `CC •••• ${c.cedula.slice(-4)}`, c.celular].filter(Boolean).join(' · ')
+                  const contacto = [c.documento && `CC •••• ${c.documento.slice(-4)}`, c.telefono && formatearTelefono(c.telefono)]
+                    .filter(Boolean)
+                    .join(' · ')
                   return (
                     <tr key={c.id} className="border-t border-borde transition-colors duration-200 hover:bg-fondo/60">
                       <td className="px-5 py-3.5">
@@ -226,10 +223,13 @@ export function AdminConductores() {
                       </td>
                       <td className="px-3 py-3.5">
                         <p className="font-bold text-oscuro">{c.licencia}</p>
-                        {licencia && <p className={`text-xs font-semibold ${licencia.clase}`}>{licencia.texto}</p>}
                       </td>
                       <td className="px-3 py-3.5">
-                        <CeldaProximoViaje proximo={c.proximoViaje} sinDato={viajesHoyTexto(c.viajesHoy)} />
+                        {hayProximo ? (
+                          <CeldaProximoViaje proximo={c.proximoViaje} sinDato={viajesHoyTexto(c.viajesHoy)} />
+                        ) : (
+                          <span className="text-sm text-gris">{viajesHoyTexto(c.viajesHoy)}</span>
+                        )}
                       </td>
                       <td className="px-3 py-3.5">
                         <InsigniaEstado tono={e.tono} texto={e.texto} />
@@ -250,7 +250,7 @@ export function AdminConductores() {
 
       <p className="mt-4 text-xs text-gris">
         &quot;Disponible&quot;, &quot;Con viaje asignado&quot; y &quot;En viaje&quot; los calcula el sistema.
-        &quot;Inactivo&quot; lo pone el administrador o se aplica solo si la licencia vence.
+        {capacidadesAdmin.estadoConductor && <> &quot;Inactivo&quot; lo pone el administrador.</>}
       </p>
 
       <PanelLateral
