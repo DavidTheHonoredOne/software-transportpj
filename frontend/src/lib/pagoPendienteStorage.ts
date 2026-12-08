@@ -32,10 +32,12 @@ export function formatearCodigoCompra(idOCodigo: string | null | undefined): str
 
 export function urlRetomarPago(codigoCompra?: string | null, pagoId?: string | null): string {
   const codigo = formatearCodigoCompra(codigoCompra)
-  if (codigo) return `/pago/respuesta?codigoCompra=${encodeURIComponent(codigo)}`
   const id = cadenaNoVacia(pagoId)
-  if (id) return `/pago/respuesta?pagoId=${encodeURIComponent(id)}`
-  return '/pago/respuesta'
+  const params = new URLSearchParams()
+  if (codigo) params.set('codigoCompra', codigo)
+  if (id) params.set('pagoId', id)
+  const qs = params.toString()
+  return qs ? `/pago/respuesta?${qs}` : '/pago/respuesta'
 }
 
 export function extraerDetallePagoPendiente(origen: unknown): DetallePagoPendiente | null {

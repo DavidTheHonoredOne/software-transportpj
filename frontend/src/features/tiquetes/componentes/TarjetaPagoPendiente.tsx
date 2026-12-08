@@ -19,10 +19,12 @@ import { emitirToast } from '@/lib/toasts'
 import { useCompraStore } from '@/store/compraStore'
 import { useSesionStore } from '@/store/sesionStore'
 import type { PagoPendienteResumen } from '@/types'
-import { clavePagosPendientes, clavesCompras } from '../hooks/useTiquetes'
+import { clavePagosPendientes, clavePagosPendientesUsuario, clavesCompras } from '../hooks/useTiquetes'
 import { InsigniaFecha } from './InsigniaFecha'
 
-const RETRASO_SINCRONIZACION_VENCIMIENTO_MS = 1_500
+const RETRASO_INICIAL_VENCIMIENTO_MS = 1_500
+const INTERVALO_REINTENTO_VENCIMIENTO_MS = 4_000
+const MAX_REINTENTOS_VENCIMIENTO = 4
 
 interface TarjetaPagoPendienteProps {
   pago: PagoPendienteResumen
@@ -44,36 +46,55 @@ export function TarjetaPagoPendiente({ pago, ahora, onPagoAprobado }: TarjetaPag
   const reservaStore = useCompraStore((s) => s.reserva)
   const limpiarCompra = useCompraStore((s) => s.limpiar)
   const [errorCancelacion, setErrorCancelacion] = useState<string | null>(null)
-  const [sincronizadoClave, setSincronizadoClave] = useState<string | null>(null)
-  const disparadoRef = useRef<string | null>(null)
+  const [sincronizacion, setSincronizacion] = useState<{ clave: string; intentos: number }>({
+    clave: '',
+    intentos: 0,
+  })
+  const enVueloRef = useRef(false)
 
   const claveIntento = `${pago.idPago}:${pago.expiraEn}`
   const segundosRestantes = Math.max(0, dayjs(pago.expiraEn).unix() - ahora)
-  const yaSincronizadoTrasVencer = sincronizadoClave === claveIntento
+  const intentosRealizados = sincronizacion.clave === claveIntento ? sincronizacion.intentos : 0
+  const yaSincronizadoTrasVencer = intentosRealizados >= MAX_REINTENTOS_VENCIMIENTO
 
   useEffect(() => {
     if (segundosRestantes > 0 || yaSincronizadoTrasVencer) return
-    if (disparadoRef.current === claveIntento) return
-    disparadoRef.current = claveIntento
+
+    let cancelado = false
+    const esperaMs =
+      intentosRealizados === 0 ? RETRASO_INICIAL_VENCIMIENTO_MS : INTERVALO_REINTENTO_VENCIMIENTO_MS
 
     const timer = window.setTimeout(() => {
+      if (cancelado || enVueloRef.current) return
+      enVueloRef.current = true
       void queryClient
-        .refetchQueries({ queryKey: clavePagosPendientes, exact: true })
+        .refetchQueries({ queryKey: clavePagosPendientesUsuario(usuarioId), exact: true })
         .finally(() => {
+          enVueloRef.current = false
           void queryClient.invalidateQueries({ queryKey: clavesCompras.todas })
           void queryClient.invalidateQueries({ queryKey: ['viajes'] })
           void queryClient.invalidateQueries({ queryKey: ['reservas'] })
-          setSincronizadoClave(claveIntento)
+          if (!cancelado) {
+            setSincronizacion((prev) => ({
+              clave: claveIntento,
+              intentos: (prev.clave === claveIntento ? prev.intentos : 0) + 1,
+            }))
+          }
         })
-    }, RETRASO_SINCRONIZACION_VENCIMIENTO_MS)
+    }, esperaMs)
 
     return () => {
+      cancelado = true
       window.clearTimeout(timer)
-      if (!yaSincronizadoTrasVencer) {
-        disparadoRef.current = null
-      }
     }
-  }, [segundosRestantes, yaSincronizadoTrasVencer, claveIntento, queryClient])
+  }, [
+    segundosRestantes,
+    yaSincronizadoTrasVencer,
+    intentosRealizados,
+    claveIntento,
+    queryClient,
+    usuarioId,
+  ])
 
   const sillasTexto = pago.sillas.map((s) => formatearSilla(s)).join(', ')
   const metodoTexto = pago.metodo === 'PSE' ? 'PSE' : 'Tarjeta'

@@ -56,6 +56,14 @@ function extraerCodigoDesdeExternalRef(externalRef: string): string | null {
   return match ? formatearCodigoCompra(match[1]) : null
 }
 
+function extraerReservaIdDesdeCodigo(codigoOCadena: string | null | undefined): string | null {
+  if (!codigoOCadena) return null
+  const limpio = codigoOCadena.trim()
+  const matchCodigo = /^TR-0*(\d+)$/i.exec(limpio)
+  if (matchCodigo) return matchCodigo[1]
+  return /^\d+$/.test(limpio) ? limpio : null
+}
+
 function buscarPendienteCoincidente(
   lista: PagoPendienteResumen[] | undefined,
   codigoCompra: string | null,
@@ -100,7 +108,10 @@ export function PagoRespuesta() {
   const [tiempoAgotado, setTiempoAgotado] = useState(false)
   const [intentos, setIntentos] = useState(0)
   const [confirmandoCancelacion, setConfirmandoCancelacion] = useState(false)
+  const [cancelandoIntento, setCancelandoIntento] = useState(false)
   const [errorCancelacion, setErrorCancelacion] = useState<string | null>(null)
+
+  const cancelacionActiva = confirmandoCancelacion || cancelandoIntento
 
   const mpPaymentId = (searchParams.get('payment_id') ?? '').trim()
   const retornoFallidoMp = esRetornoFallidoMercadoPago(searchParams)
@@ -110,9 +121,9 @@ export function PagoRespuesta() {
     (!contexto.pagoId || !contexto.redirectUrl || !contexto.viajeId)
 
   const consultaPendientes = useQuery({
-    queryKey: ['pagos', 'pendientes'],
+    queryKey: ['pagos', 'pendientes', usuarioId],
     queryFn: () => compraApi.listarPagosPendientes(),
-    enabled: necesitaRecuperarContexto,
+    enabled: necesitaRecuperarContexto && usuarioId !== null,
     staleTime: 0,
     retry: false,
   })
@@ -129,7 +140,7 @@ export function PagoRespuesta() {
     contexto.codigoCompra ??
     pendienteRecuperado?.codigoCompra ??
     formatearCodigoCompra(contexto.compraId)
-  const viajeIdEfectivo = contexto.viajeId ?? pendienteRecuperado?.idViaje ?? null
+  const reservaIdCandidata = extraerReservaIdDesdeCodigo(codigoCompraEfectivo ?? contexto.compraId)
 
   const consulta = useQuery({
     queryKey: ['pagos', 'respuesta', pagoIdEfectivo],
@@ -141,6 +152,7 @@ export function PagoRespuesta() {
     enabled: pagoIdEfectivo !== null && !perteneceAOtraSesion,
     retry: false,
     refetchInterval: (q) => {
+      if (cancelacionActiva) return false
       if (esErrorPagoInaccesible(q.state.error)) return false
       const estado = q.state.data?.estado
       if (estado === 'aprobado' || estado === 'rechazado') return false
@@ -162,6 +174,25 @@ export function PagoRespuesta() {
       Boolean(codigoCompraEfectivo),
     retry: false,
   })
+
+  // Si Mercado Pago redirigió con ?status=rejected en una pestaña sin sessionStorage y el pago ya sincronizó a RECHAZADO,
+  // recuperamos el viajeId de la reserva activa (si sigue vigente) para permitir reintentar de inmediato.
+  const consultaReservaReintento = useQuery({
+    queryKey: ['reservas', 'respuesta-reintento', reservaIdCandidata],
+    queryFn: () => compraApi.obtenerReserva(reservaIdCandidata!),
+    enabled:
+      !perteneceAOtraSesion &&
+      pagoIdEfectivo === null &&
+      retornoFallidoMp &&
+      consultaPendientes.isSuccess &&
+      reservaIdCandidata !== null,
+    retry: false,
+  })
+
+  const viajeIdEfectivo =
+    contexto.viajeId ??
+    pendienteRecuperado?.idViaje ??
+    (consultaReservaReintento.data?.estado === 'activa' ? consultaReservaReintento.data.viajeId : null)
 
   const { refetch } = consulta
   const pago = consulta.data
@@ -226,16 +257,37 @@ export function PagoRespuesta() {
     return () => window.clearTimeout(timer)
   }, [pagoIdEfectivo, errorInaccesible, estadoActual, iniciadoEn, refetch, tiempoAgotado])
 
+  const compraConfirmadaActiva = compraConfirmadaActivaId(
+    consultaCompraConfirmada.data?.estado,
+    consultaCompraConfirmada.data?.id,
+  )
+  const retornoFallidoSinContexto =
+    !errorInaccesible &&
+    pagoIdEfectivo === null &&
+    retornoFallidoMp &&
+    consultaPendientes.isSuccess &&
+    !consultaCompraConfirmada.isFetching &&
+    !compraConfirmadaActiva
   const rechazadoPorRetornoMp =
     retornoFallidoMp &&
     pago?.estado === 'pendiente' &&
     intentos >= MAX_INTENTOS_RETORNO_FALLIDO
   const expiradoSinConfirmacion = tiempoAgotado && pago?.estado === 'pendiente' && !consulta.isFetching
-  const mostrarRechazado = pago?.estado === 'rechazado' || rechazadoPorRetornoMp || expiradoSinConfirmacion
+  const mostrarRechazado =
+    pago?.estado === 'rechazado' ||
+    rechazadoPorRetornoMp ||
+    expiradoSinConfirmacion ||
+    retornoFallidoSinContexto
 
-  // Reconsulta inmediata al regresar desde la pestaña de Mercado Pago (desactivada si hubo 401/403/404).
+  // Reconsulta inmediata al regresar desde la pestaña de Mercado Pago (desactivada si hubo 401/403/404 o se está cancelando).
   useEffect(() => {
-    if (!pagoIdEfectivo || errorInaccesible || estadoActual === 'aprobado' || mostrarRechazado) {
+    if (
+      !pagoIdEfectivo ||
+      errorInaccesible ||
+      cancelacionActiva ||
+      estadoActual === 'aprobado' ||
+      mostrarRechazado
+    ) {
       return
     }
     const verificarInmediato = () => {
@@ -252,7 +304,7 @@ export function PagoRespuesta() {
       window.removeEventListener('focus', verificarInmediato)
       document.removeEventListener('visibilitychange', alCambiarVisibilidad)
     }
-  }, [pagoIdEfectivo, errorInaccesible, estadoActual, mostrarRechazado, refetch])
+  }, [pagoIdEfectivo, errorInaccesible, cancelacionActiva, estadoActual, mostrarRechazado, refetch])
 
   useEffect(() => {
     if (!pago) return
@@ -268,6 +320,9 @@ export function PagoRespuesta() {
 
   const mutacionCancelar = useMutation({
     mutationFn: (idPago: string) => compraApi.cancelarPagoPendiente(idPago),
+    onMutate: () => {
+      setCancelandoIntento(true)
+    },
     onSuccess: (respuesta) => {
       setConfirmandoCancelacion(false)
       setErrorCancelacion(null)
@@ -294,17 +349,22 @@ export function PagoRespuesta() {
       setErrorCancelacion(leerErrorApi(e).mensaje)
       void refetch({ cancelRefetch: false })
     },
+    onSettled: () => {
+      setCancelandoIntento(false)
+    },
   })
 
   if (
     !pagoIdEfectivo &&
     !errorInaccesible &&
-    ((necesitaRecuperarContexto && consultaPendientes.isPending) || consultaCompraConfirmada.isFetching)
+    ((necesitaRecuperarContexto && consultaPendientes.isPending) ||
+      consultaCompraConfirmada.isFetching ||
+      (retornoFallidoMp && consultaReservaReintento.isFetching))
   ) {
     return <CargandoPagina texto="Verificando tu pago…" />
   }
 
-  if (!pagoIdEfectivo || errorInaccesible) {
+  if ((!pagoIdEfectivo && !retornoFallidoSinContexto) || errorInaccesible) {
     return (
       <Contenedor className="py-16">
         <div className="mx-auto max-w-lg rounded-tarjeta border border-borde bg-white p-8">
@@ -411,6 +471,7 @@ export function PagoRespuesta() {
             variante="secundario"
             tamano="sm"
             cargando={consulta.isFetching}
+            disabled={cancelacionActiva}
             onClick={() => void consulta.refetch()}
           >
             Ya completé el pago, verificar ahora
@@ -431,11 +492,12 @@ export function PagoRespuesta() {
           <div className="mt-3 w-full border-t border-borde pt-4 text-center">
             <button
               type="button"
+              disabled={consulta.isFetching || cancelacionActiva}
               onClick={() => {
                 setErrorCancelacion(null)
                 setConfirmandoCancelacion(true)
               }}
-              className="text-xs font-semibold text-gris underline-offset-2 hover:text-rojo hover:underline"
+              className="text-xs font-semibold text-gris underline-offset-2 hover:text-rojo hover:underline disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancelar este intento y liberar sillas
             </button>
@@ -479,7 +541,11 @@ export function PagoRespuesta() {
           <Boton
             variante="peligro"
             cargando={mutacionCancelar.isPending}
-            onClick={() => mutacionCancelar.mutate(pagoIdEfectivo)}
+            onClick={() => {
+              if (pagoIdEfectivo) {
+                mutacionCancelar.mutate(pagoIdEfectivo)
+              }
+            }}
           >
             Sí, cancelar intento
           </Boton>

@@ -36,8 +36,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Sincroniza pagos en estado {@link EstadoPago#PENDIENTE} contra la pasarela externa en una
@@ -87,6 +91,8 @@ public class SincronizadorPagoPendienteService {
     private final AdaptadorPasarela adaptadorPasarela;
     private final ExpiracionReservasService expiracionReservasService;
     private final ApplicationEventPublisher eventoPublisher;
+    private final TransactionTemplate requiresNewReadTx;
+    private final TransactionTemplate requiresNewWriteTx;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -98,7 +104,8 @@ public class SincronizadorPagoPendienteService {
             SillaRepository sillaRepository,
             AdaptadorPasarela adaptadorPasarela,
             ExpiracionReservasService expiracionReservasService,
-            ApplicationEventPublisher eventoPublisher
+            ApplicationEventPublisher eventoPublisher,
+            PlatformTransactionManager transactionManager
     ) {
         this.pagoRepository = pagoRepository;
         this.compraRepository = compraRepository;
@@ -107,134 +114,244 @@ public class SincronizadorPagoPendienteService {
         this.adaptadorPasarela = adaptadorPasarela;
         this.expiracionReservasService = expiracionReservasService;
         this.eventoPublisher = eventoPublisher;
+
+        DefaultTransactionDefinition readDef =
+                new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        readDef.setReadOnly(true);
+        this.requiresNewReadTx = new TransactionTemplate(transactionManager, readDef);
+
+        DefaultTransactionDefinition writeDef =
+                new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewWriteTx = new TransactionTemplate(transactionManager, writeDef);
+    }
+
+    private record CandidatoConsultaPasarela(
+            Integer idPago,
+            String refPasarela,
+            OffsetDateTime fechaHora,
+            boolean vigenteAlLeer
+    ) {
+    }
+
+    private record ResultadoCancelacionTx(
+            CancelarPagoPendienteResponse respuesta,
+            String urlPasarelaParaExpirar
+    ) {
     }
 
     /**
-     * Consulta en la pasarela el estado real de cualquier cobro {@code PENDIENTE} asociado a la compra.
-     * Debe invocarse antes de adquirir bloqueos {@code FOR UPDATE} sobre la misma compra en la transacción externa.
+     * Consulta en la pasarela el estado real de cualquier cobro {@code PENDIENTE} asociado a la compra
+     * ejecutando la llamada HTTP fuera del bloqueo {@code FOR UPDATE}, y aplicando la transición en una
+     * transacción corta independiente ({@code PROPAGATION_REQUIRES_NEW}).
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ResultadoSincronizacion sincronizarCompra(
             Integer idCompra,
             Integer idUsuarioEsperado,
             List<PasajeroPagoRequest> pasajerosRespaldo
     ) {
-        Compra compra = compraRepository.findByIdForUpdate(idCompra).orElse(null);
-        if (compra == null) {
-            return ResultadoSincronizacion.sinPagoPendiente();
-        }
-        if (idUsuarioEsperado != null && !compra.getUsuario().getIdUsuario().equals(idUsuarioEsperado)) {
+        CandidatoConsultaPasarela candidato = requiresNewReadTx.execute(status -> {
+            Compra compra = compraRepository.findById(idCompra).orElse(null);
+            if (compra == null) {
+                return null;
+            }
+            if (idUsuarioEsperado != null && !compra.getUsuario().getIdUsuario().equals(idUsuarioEsperado)) {
+                return null;
+            }
+            Pago pago = pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                    idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).orElse(null);
+            if (pago == null) {
+                return null;
+            }
+            return new CandidatoConsultaPasarela(
+                    pago.getIdPago(),
+                    pago.getRefPasarela(),
+                    pago.getFechaHora(),
+                    esCompraReservadaVigente(compra)
+            );
+        });
+
+        if (candidato == null) {
             return ResultadoSincronizacion.sinPagoPendiente();
         }
 
-        Pago pago = pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
-                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).orElse(null);
-        if (pago == null) {
-            return ResultadoSincronizacion.sinPagoPendiente();
-        }
+        ResultadoPasarela resultadoExterno = candidato.vigenteAlLeer()
+                ? adaptadorPasarela.consultarEstado(candidato.refPasarela(), candidato.fechaHora())
+                : null;
 
-        if (!esCompraReservadaVigente(compra)) {
-            rechazarPorReservaNoVigente(pago);
-            return ResultadoSincronizacion.sinPagoPendiente();
-        }
-
-        ResultadoPasarela resultado = adaptadorPasarela.consultarEstado(
-                pago.getRefPasarela(), pago.getFechaHora());
-
-        if (resultado.estado() == EstadoPago.PENDIENTE) {
-            if (!esCompraReservadaVigente(compra)) {
-                rechazarPorReservaNoVigente(pago);
+        ResultadoSincronizacion resultadoTx = requiresNewWriteTx.execute(status -> {
+            Compra compra = compraRepository.findByIdForUpdate(idCompra).orElse(null);
+            if (compra == null) {
                 return ResultadoSincronizacion.sinPagoPendiente();
             }
-            return ResultadoSincronizacion.siguePendiente();
-        }
+            entityManager.refresh(compra);
+            if (idUsuarioEsperado != null && !compra.getUsuario().getIdUsuario().equals(idUsuarioEsperado)) {
+                return ResultadoSincronizacion.sinPagoPendiente();
+            }
 
-        if (resultado.estado() == EstadoPago.RECHAZADO) {
-            pago.setEstado(EstadoPago.RECHAZADO);
-            pago.setMensaje(resultado.mensaje());
-            pagoRepository.saveAndFlush(pago);
-            return ResultadoSincronizacion.resueltoRechazado();
-        }
+            Pago pago = pagoRepository.findByIdForUpdate(candidato.idPago()).orElse(null);
+            if (pago == null) {
+                return ResultadoSincronizacion.sinPagoPendiente();
+            }
+            entityManager.refresh(pago);
 
-        boolean confirmada = aplicarAprobacionSiVigente(pago, compra, pasajerosRespaldo);
-        if (!confirmada) {
-            return ResultadoSincronizacion.resueltoRechazado();
-        }
-        return ResultadoSincronizacion.resueltoAprobado(toPagoResponse(pago, compra));
+            if (pago.getEstado() == EstadoPago.APROBADO) {
+                return ResultadoSincronizacion.resueltoAprobado(toPagoResponse(pago, compra));
+            }
+            if (pago.getEstado() == EstadoPago.RECHAZADO) {
+                boolean otroPendiente = pagoRepository
+                        .findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
+                                idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE)
+                        .isPresent();
+                return otroPendiente
+                        ? ResultadoSincronizacion.siguePendiente()
+                        : ResultadoSincronizacion.resueltoRechazado();
+            }
+
+            if (!esCompraReservadaVigente(compra) || resultadoExterno == null) {
+                ejecutarRechazoPorReservaNoVigente(pago);
+                return ResultadoSincronizacion.sinPagoPendiente();
+            }
+
+            if (resultadoExterno.estado() == EstadoPago.PENDIENTE) {
+                return ResultadoSincronizacion.siguePendiente();
+            }
+
+            if (resultadoExterno.estado() == EstadoPago.RECHAZADO) {
+                pago.setEstado(EstadoPago.RECHAZADO);
+                pago.setMensaje(resultadoExterno.mensaje());
+                pagoRepository.saveAndFlush(pago);
+                return ResultadoSincronizacion.resueltoRechazado();
+            }
+
+            boolean confirmada = ejecutarAprobacionSiVigente(pago, compra, pasajerosRespaldo);
+            if (!confirmada) {
+                return ResultadoSincronizacion.resueltoRechazado();
+            }
+            return ResultadoSincronizacion.resueltoAprobado(toPagoResponse(pago, compra));
+        });
+
+        return resultadoTx != null ? resultadoTx : ResultadoSincronizacion.sinPagoPendiente();
     }
 
     /**
-     * Cancela de forma segura un intento de pago {@code PENDIENTE} verificando primero contra la pasarela
-     * bajo bloqueo pesimista ({@code FOR UPDATE}) que el cobro no haya sido aprobado ni esté activamente
-     * {@code in_process} en el banco.
+     * Cancela de forma segura un intento de pago {@code PENDIENTE} consultando primero la pasarela fuera de la
+     * transacción de BD y revalidando luego bajo bloqueo pesimista ({@code FOR UPDATE} + {@code refresh}) que el cobro
+     * no haya sido aprobado ni esté activamente {@code in_process} en el banco.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public CancelarPagoPendienteResponse cancelarIntentoPendiente(
             Integer idCompra,
             Integer idPago,
             Integer idUsuario
     ) {
-        Compra compra = compraRepository.findByIdForUpdate(idCompra)
-                .orElseThrow(() -> ApiException.notFound("El pago no existe."));
-        entityManager.refresh(compra);
-
-        if (!compra.getUsuario().getIdUsuario().equals(idUsuario)) {
-            throw ApiException.forbidden("Este pago pertenece a otra cuenta.");
-        }
-
-        Pago pago = pagoRepository.findByIdForUpdate(idPago)
-                .filter(p -> p.getCompra().getIdCompra().equals(idCompra) && p.getTipo() == TipoPago.COBRO)
-                .orElseThrow(() -> ApiException.notFound("El pago no existe."));
-        entityManager.refresh(pago);
-
-        if (pago.getEstado() == EstadoPago.APROBADO || compra.getEstado() == EstadoCompra.CONFIRMADA) {
-            return CancelarPagoPendienteResponse.aprobado(codigoCompraDe(compra));
-        }
-
-        if (pago.getEstado() == EstadoPago.RECHAZADO) {
-            if (compra.getEstado() == EstadoCompra.PENDIENTE && !tieneOtroCobroActivo(idCompra, idPago)) {
-                liberarCompraYSillasBloqueadas(compra);
+        CandidatoConsultaPasarela candidato = requiresNewReadTx.execute(status -> {
+            Pago pago = pagoRepository.findDetalleByIdPago(idPago)
+                    .filter(p -> p.getCompra().getIdCompra().equals(idCompra) && p.getTipo() == TipoPago.COBRO)
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+            Compra compra = pago.getCompra();
+            if (!compra.getUsuario().getIdUsuario().equals(idUsuario)) {
+                throw ApiException.forbidden("Este pago pertenece a otra cuenta.");
             }
-            return CancelarPagoPendienteResponse.cancelado();
-        }
+            boolean requiereConsulta = pago.getEstado() == EstadoPago.PENDIENTE
+                    && compra.getEstado() != EstadoCompra.CONFIRMADA;
+            return new CandidatoConsultaPasarela(
+                    pago.getIdPago(),
+                    pago.getRefPasarela(),
+                    pago.getFechaHora(),
+                    requiereConsulta
+            );
+        });
 
-        ResultadoPasarela resultado = adaptadorPasarela.consultarEstado(
-                pago.getRefPasarela(), pago.getFechaHora());
+        ResultadoPasarela resultadoExterno = (candidato != null && candidato.vigenteAlLeer())
+                ? adaptadorPasarela.consultarEstado(candidato.refPasarela(), candidato.fechaHora())
+                : null;
 
-        if (resultado.estado() == EstadoPago.APROBADO) {
-            boolean confirmada = aplicarAprobacionSiVigente(pago, compra, null);
-            if (confirmada) {
-                return CancelarPagoPendienteResponse.aprobado(codigoCompraDe(compra));
+        ResultadoCancelacionTx resultadoTx = requiresNewWriteTx.execute(status -> {
+            Compra compra = compraRepository.findByIdForUpdate(idCompra)
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+            entityManager.refresh(compra);
+
+            if (!compra.getUsuario().getIdUsuario().equals(idUsuario)) {
+                throw ApiException.forbidden("Este pago pertenece a otra cuenta.");
             }
-            if (compra.getEstado() == EstadoCompra.PENDIENTE) {
-                liberarCompraYSillasBloqueadas(compra);
-            }
-            return CancelarPagoPendienteResponse.cancelado();
-        }
 
-        if (resultado.estado() == EstadoPago.PENDIENTE && resultado.enProcesoBancario()) {
-            if (!esCompraReservadaVigente(compra)) {
-                rechazarPorReservaNoVigente(pago);
+            Pago pago = pagoRepository.findByIdForUpdate(idPago)
+                    .filter(p -> p.getCompra().getIdCompra().equals(idCompra) && p.getTipo() == TipoPago.COBRO)
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+            entityManager.refresh(pago);
+
+            if (pago.getEstado() == EstadoPago.APROBADO || compra.getEstado() == EstadoCompra.CONFIRMADA) {
+                return new ResultadoCancelacionTx(
+                        CancelarPagoPendienteResponse.aprobado(codigoCompraDe(compra)),
+                        null
+                );
+            }
+
+            if (pago.getEstado() == EstadoPago.RECHAZADO) {
+                if (compra.getEstado() == EstadoCompra.PENDIENTE && !tieneOtroCobroActivo(idCompra, idPago)) {
+                    liberarCompraYSillasBloqueadas(compra);
+                }
+                return new ResultadoCancelacionTx(CancelarPagoPendienteResponse.cancelado(), null);
+            }
+
+            ResultadoPasarela resultado = resultadoExterno != null
+                    ? resultadoExterno
+                    : new ResultadoPasarela(EstadoPago.PENDIENTE, pago.getRefPasarela(), null, null, false);
+
+            if (resultado.estado() == EstadoPago.APROBADO) {
+                boolean confirmada = ejecutarAprobacionSiVigente(pago, compra, null);
+                if (confirmada) {
+                    return new ResultadoCancelacionTx(
+                            CancelarPagoPendienteResponse.aprobado(codigoCompraDe(compra)),
+                            null
+                    );
+                }
                 if (compra.getEstado() == EstadoCompra.PENDIENTE) {
                     liberarCompraYSillasBloqueadas(compra);
                 }
-                return CancelarPagoPendienteResponse.cancelado();
+                return new ResultadoCancelacionTx(CancelarPagoPendienteResponse.cancelado(), null);
             }
-            throw ApiException.conflict(
-                    "PAGO_EN_PROCESO_BANCARIO",
-                    "El banco ya está procesando el débito. Espera unos segundos y verifica nuevamente el estado de tu pago.",
-                    construirDetallesPagoPendiente(compra, pago)
-            );
-        }
 
-        pago.setEstado(EstadoPago.RECHAZADO);
-        pago.setMensaje(!isBlank(resultado.mensaje()) ? resultado.mensaje() : MENSAJE_CANCELADO_POR_USUARIO);
-        pagoRepository.saveAndFlush(pago);
+            String urlParaExpirar = pago.getMetodo() == MetodoPago.PSE && !isBlank(pago.getUrlPasarela())
+                    ? pago.getUrlPasarela()
+                    : null;
 
-        if (compra.getEstado() == EstadoCompra.PENDIENTE) {
-            liberarCompraYSillasBloqueadas(compra);
+            if (resultado.estado() == EstadoPago.PENDIENTE && resultado.enProcesoBancario()) {
+                if (!esCompraReservadaVigente(compra)) {
+                    ejecutarRechazoPorReservaNoVigente(pago);
+                    if (compra.getEstado() == EstadoCompra.PENDIENTE) {
+                        liberarCompraYSillasBloqueadas(compra);
+                    }
+                    return new ResultadoCancelacionTx(CancelarPagoPendienteResponse.cancelado(), urlParaExpirar);
+                }
+                throw ApiException.conflict(
+                        "PAGO_EN_PROCESO_BANCARIO",
+                        "El banco ya está procesando el débito. Espera unos segundos y verifica nuevamente el estado de tu pago.",
+                        construirDetallesPagoPendiente(compra, pago)
+                );
+            }
+
+            pago.setEstado(EstadoPago.RECHAZADO);
+            pago.setMensaje(!isBlank(resultado.mensaje()) ? resultado.mensaje() : MENSAJE_CANCELADO_POR_USUARIO);
+            pagoRepository.saveAndFlush(pago);
+
+            if (compra.getEstado() == EstadoCompra.PENDIENTE) {
+                liberarCompraYSillasBloqueadas(compra);
+            }
+            return new ResultadoCancelacionTx(CancelarPagoPendienteResponse.cancelado(), urlParaExpirar);
+        });
+
+        if (resultadoTx == null) {
+            return CancelarPagoPendienteResponse.cancelado();
         }
-        return CancelarPagoPendienteResponse.cancelado();
+        if (!isBlank(resultadoTx.urlPasarelaParaExpirar())) {
+            try {
+                adaptadorPasarela.expirarIntento(resultadoTx.urlPasarelaParaExpirar());
+            } catch (Exception ex) {
+                log.warn("No se pudo expirar best-effort la preferencia PSE al cancelar pago {}: {}",
+                        idPago, ex.getMessage());
+            }
+        }
+        return resultadoTx.respuesta();
     }
 
     private boolean tieneOtroCobroActivo(Integer idCompra, Integer idPagoExcluido) {
@@ -297,22 +414,30 @@ public class SincronizadorPagoPendienteService {
             Compra compraBloqueada,
             List<PasajeroPagoRequest> pasajerosRespaldo
     ) {
+        return ejecutarAprobacionSiVigente(pago, compraBloqueada, pasajerosRespaldo);
+    }
+
+    private boolean ejecutarAprobacionSiVigente(
+            Pago pago,
+            Compra compraBloqueada,
+            List<PasajeroPagoRequest> pasajerosRespaldo
+    ) {
         if (!esCompraReservadaVigente(compraBloqueada)) {
-            rechazarPorReservaNoVigente(pago);
+            ejecutarRechazoPorReservaNoVigente(pago);
             return false;
         }
 
         List<Tiquete> tiquetes = tiqueteRepository.findByCompraIdCompraAndEstadoInOrderBySillaNumSillaAsc(
                 compraBloqueada.getIdCompra(), List.of(EstadoTiquete.RESERVADO));
         if (tiquetes.isEmpty()) {
-            rechazarPorReservaNoVigente(pago);
+            ejecutarRechazoPorReservaNoVigente(pago);
             return false;
         }
 
         completarPasajerosFaltantes(tiquetes, pasajerosRespaldo);
         for (Tiquete t : tiquetes) {
             if (isBlank(t.getNombrePasajero()) || isBlank(t.getDocumentoPasajero())) {
-                rechazarPorReservaNoVigente(pago);
+                ejecutarRechazoPorReservaNoVigente(pago);
                 return false;
             }
         }
@@ -328,7 +453,7 @@ public class SincronizadorPagoPendienteService {
 
         if (sillasBloqueadas.size() != tiquetes.size()
                 || sillasBloqueadas.stream().anyMatch(s -> s.getEstado() != EstadoSilla.RESERVADA)) {
-            rechazarPorReservaNoVigente(pago);
+            ejecutarRechazoPorReservaNoVigente(pago);
             return false;
         }
 
@@ -336,12 +461,16 @@ public class SincronizadorPagoPendienteService {
         pago.setMensaje(null);
         pagoRepository.saveAndFlush(pago);
 
-        confirmarCompra(compraBloqueada, tiquetes, sillasBloqueadas);
+        ejecutarConfirmacionCompra(compraBloqueada, tiquetes, sillasBloqueadas);
         return true;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void confirmarCompra(Compra compra, List<Tiquete> tiquetes, List<Silla> sillasPrebloqueadas) {
+        ejecutarConfirmacionCompra(compra, tiquetes, sillasPrebloqueadas);
+    }
+
+    private void ejecutarConfirmacionCompra(Compra compra, List<Tiquete> tiquetes, List<Silla> sillasPrebloqueadas) {
         String codigoCompra = "TR-" + String.format("%06d", compra.getIdCompra());
         compra.setCodigoCompra(codigoCompra);
         compra.setEstado(EstadoCompra.CONFIRMADA);
@@ -378,6 +507,10 @@ public class SincronizadorPagoPendienteService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void rechazarPorReservaNoVigente(Pago pago) {
+        ejecutarRechazoPorReservaNoVigente(pago);
+    }
+
+    private void ejecutarRechazoPorReservaNoVigente(Pago pago) {
         pago.setEstado(EstadoPago.RECHAZADO);
         pago.setMensaje(MENSAJE_VENCIMIENTO_TARDIO);
         pagoRepository.saveAndFlush(pago);

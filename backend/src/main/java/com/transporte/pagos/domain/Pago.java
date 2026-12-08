@@ -39,7 +39,7 @@ public class Pago {
     @Column(name = "mensaje", length = 255)
     private String mensaje;
 
-    @Column(name = "url_pasarela", length = 512)
+    @Column(name = "url_pasarela", length = 2048)
     private String urlPasarela;
 
     @Column(name = "fecha_hora", nullable = false)

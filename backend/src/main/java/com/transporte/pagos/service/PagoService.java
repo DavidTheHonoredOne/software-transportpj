@@ -27,6 +27,7 @@ import com.transporte.reservas.service.ExpiracionReservasService;
 import com.transporte.usuarios.security.UsuarioAutenticado;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,7 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PagoService {
 
     private static final Logger log = LoggerFactory.getLogger(PagoService.class);
-    private static final int MAX_URL_PASARELA = 512;
+    private static final int MAX_URL_PASARELA = 2048;
 
     private final PagoRepository pagoRepository;
     private final CompraRepository compraRepository;
@@ -55,6 +56,7 @@ public class PagoService {
     private final ExpiracionReservasService expiracionReservasService;
     private final SincronizadorPagoPendienteService sincronizadorPagoPendiente;
     private final TransactionTemplate readOnlyTx;
+    private final TransactionTemplate writeTx;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -76,6 +78,7 @@ public class PagoService {
         this.sincronizadorPagoPendiente = sincronizadorPagoPendiente;
         this.readOnlyTx = new TransactionTemplate(transactionManager);
         this.readOnlyTx.setReadOnly(true);
+        this.writeTx = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -149,7 +152,8 @@ public class PagoService {
                 req.tarjeta() != null ? req.tarjeta().vence() : null,
                 req.tarjeta() != null ? req.tarjeta().cvv() : null,
                 req.tarjeta() != null ? req.tarjeta().nombre() : null,
-                req.tarjeta() != null ? req.tarjeta().cuotas() : null
+                req.tarjeta() != null ? req.tarjeta().cuotas() : null,
+                compra.getExpiraEn()
         );
         ResultadoPasarela resultado = adaptadorPasarela.cobrar(solicitud);
 
@@ -175,28 +179,62 @@ public class PagoService {
                 base.mensaje(), redirectUrl);
     }
 
-    @Transactional
+    private record ConsultaPagoPendiente(
+            PagoResponse respuestaInmediata,
+            Integer idCompra,
+            String refPasarela,
+            OffsetDateTime fechaHora
+    ) {
+    }
+
     public PagoResponse consultarPago(String idTexto, UsuarioAutenticado auth) {
         Integer idPago = parsearId(idTexto, "El pago no existe.");
 
         expiracionReservasService.liberarReservasExpiradas();
 
-        Pago pago = pagoRepository.findDetalleByIdPago(idPago)
-                .filter(p -> p.getCompra().getUsuario().getIdUsuario().equals(auth.idUsuario()))
-                .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+        ConsultaPagoPendiente lectura = readOnlyTx.execute(status -> {
+            Pago pago = pagoRepository.findDetalleByIdPago(idPago)
+                    .filter(p -> p.getCompra().getUsuario().getIdUsuario().equals(auth.idUsuario()))
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
+            Compra compra = pago.getCompra();
+            if (pago.getEstado() != EstadoPago.PENDIENTE) {
+                return new ConsultaPagoPendiente(
+                        SincronizadorPagoPendienteService.toPagoResponse(pago, compra),
+                        null,
+                        null,
+                        null
+                );
+            }
+            return new ConsultaPagoPendiente(
+                    null,
+                    compra.getIdCompra(),
+                    pago.getRefPasarela(),
+                    pago.getFechaHora()
+            );
+        });
 
-        Compra compra = pago.getCompra();
+        if (lectura == null) {
+            throw ApiException.notFound("El pago no existe.");
+        }
+        if (lectura.respuestaInmediata() != null) {
+            return lectura.respuestaInmediata();
+        }
 
-        if (pago.getEstado() == EstadoPago.PENDIENTE) {
-            Compra bloqueada = compraRepository.findByIdForUpdate(compra.getIdCompra())
+        ResultadoPasarela resultado = adaptadorPasarela.consultarEstado(
+                lectura.refPasarela(), lectura.fechaHora());
+
+        return writeTx.execute(status -> {
+            Compra bloqueada = compraRepository.findByIdForUpdate(lectura.idCompra())
+                    .filter(c -> c.getUsuario().getIdUsuario().equals(auth.idUsuario()))
                     .orElseThrow(() -> ApiException.notFound("La reserva no existe."));
             entityManager.refresh(bloqueada);
+
+            Pago pago = pagoRepository.findByIdForUpdate(idPago)
+                    .filter(p -> p.getCompra().getIdCompra().equals(bloqueada.getIdCompra()))
+                    .orElseThrow(() -> ApiException.notFound("El pago no existe."));
             entityManager.refresh(pago);
 
             if (pago.getEstado() == EstadoPago.PENDIENTE) {
-                ResultadoPasarela resultado = adaptadorPasarela.consultarEstado(
-                        pago.getRefPasarela(), pago.getFechaHora());
-
                 if (resultado.estado() == EstadoPago.RECHAZADO) {
                     pago.setEstado(EstadoPago.RECHAZADO);
                     pago.setMensaje(resultado.mensaje());
@@ -209,10 +247,9 @@ public class PagoService {
                     sincronizadorPagoPendiente.rechazarPorReservaNoVigente(pago);
                 }
             }
-            compra = bloqueada;
-        }
 
-        return SincronizadorPagoPendienteService.toPagoResponse(pago, compra);
+            return SincronizadorPagoPendienteService.toPagoResponse(pago, bloqueada);
+        });
     }
 
     public List<PagoPendienteResponse> listarPagosPendientes(UsuarioAutenticado auth) {
@@ -226,14 +263,16 @@ public class PagoService {
                         .collect(Collectors.toCollection(LinkedHashSet::new))
         );
 
-        if (idsCompraCandidatos != null) {
-            for (Integer idCompra : idsCompraCandidatos) {
-                try {
-                    sincronizadorPagoPendiente.sincronizarCompra(idCompra, auth.idUsuario(), null);
-                } catch (Exception ex) {
-                    log.warn("No se pudo sincronizar el pago pendiente de la compra {}: {}",
-                            idCompra, ex.getMessage());
-                }
+        if (idsCompraCandidatos == null || idsCompraCandidatos.isEmpty()) {
+            return List.of();
+        }
+
+        for (Integer idCompra : idsCompraCandidatos) {
+            try {
+                sincronizadorPagoPendiente.sincronizarCompra(idCompra, auth.idUsuario(), null);
+            } catch (Exception ex) {
+                log.warn("No se pudo sincronizar el pago pendiente de la compra {}: {}",
+                        idCompra, ex.getMessage());
             }
         }
 
@@ -332,7 +371,12 @@ public class PagoService {
             return null;
         }
         String limpia = url.trim();
-        return limpia.length() <= MAX_URL_PASARELA ? limpia : limpia.substring(0, MAX_URL_PASARELA);
+        if (limpia.length() > MAX_URL_PASARELA) {
+            log.warn("URL de pasarela supera {} caracteres ({}); no se persiste truncada.",
+                    MAX_URL_PASARELA, limpia.length());
+            return null;
+        }
+        return limpia;
     }
 
     private static void validarYAsignarPasajeros(List<PasajeroPagoRequest> pasajeros, List<Tiquete> tiquetes) {

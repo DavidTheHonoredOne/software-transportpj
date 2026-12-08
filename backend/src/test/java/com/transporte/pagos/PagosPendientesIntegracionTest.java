@@ -24,8 +24,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +46,8 @@ class PagosPendientesIntegracionTest {
 
     private static HttpServer mpServer;
     private static final Map<String, String> ESTADO_POR_EXTERNAL_REF = new ConcurrentHashMap<>();
+    private static final Set<String> PREFS_EXPIRADAS = ConcurrentHashMap.newKeySet();
+    private static final AtomicReference<String> ULTIMO_BODY_PREFERENCIA = new AtomicReference<>();
     private static final AtomicInteger PREF_SEQ = new AtomicInteger(1);
 
     static {
@@ -77,6 +81,8 @@ class PagosPendientesIntegracionTest {
     @BeforeEach
     void limpiarEstadosMp() {
         ESTADO_POR_EXTERNAL_REF.clear();
+        PREFS_EXPIRADAS.clear();
+        ULTIMO_BODY_PREFERENCIA.set(null);
     }
 
     @Autowired
@@ -123,6 +129,9 @@ class PagosPendientesIntegracionTest {
             String pagoA1Id = pseA1Json.get("id").asText();
             String urlPasarelaA1 = pseA1Json.get("redirectUrl").asText();
             assertThat(urlPasarelaA1).startsWith("https://sandbox.mercadopago.com.co/checkout/v1/redirect?pref_id=");
+            JsonNode prefA1Enviada = objectMapper.readTree(ULTIMO_BODY_PREFERENCIA.get());
+            assertThat(prefA1Enviada.path("expires").asBoolean()).isTrue();
+            assertThat(prefA1Enviada.path("expiration_date_to").asText()).isNotBlank();
 
             String reservaB1 = crearReserva(tokenUsuarioB, viajeId, List.of(3));
             MvcResult pseB1Res = iniciarPagoPse(tokenUsuarioB, reservaB1, List.of(
@@ -217,6 +226,7 @@ class PagosPendientesIntegracionTest {
                     .isEqualTo(EstadoPago.RECHAZADO);
             assertThat(compraRepository.findById(Integer.valueOf(reservaA1)).orElseThrow().getEstado())
                     .isEqualTo(EstadoCompra.LIBERADA);
+            assertThat(PREFS_EXPIRADAS).isNotEmpty();
 
             // GET /pagos/pendientes de A ahora queda vacío
             mockMvc.perform(get("/pagos/pendientes")
@@ -284,7 +294,15 @@ class PagosPendientesIntegracionTest {
     }
 
     private static void manejarPreferencia(HttpExchange ex) throws IOException {
-        ex.getRequestBody().readAllBytes();
+        String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String path = ex.getRequestURI().getPath();
+        if ("PUT".equals(ex.getRequestMethod()) && path.startsWith("/checkout/preferences/")) {
+            String prefId = path.substring("/checkout/preferences/".length());
+            PREFS_EXPIRADAS.add(prefId);
+            responderJson(ex, 200, "{\"id\":\"%s\"}".formatted(prefId));
+            return;
+        }
+        ULTIMO_BODY_PREFERENCIA.set(body);
         int n = PREF_SEQ.getAndIncrement();
         String prefId = "pref-test-" + n;
         responderJson(ex, 201, """

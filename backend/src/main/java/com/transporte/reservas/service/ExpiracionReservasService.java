@@ -12,6 +12,8 @@ import com.transporte.reservas.domain.EstadoTiquete;
 import com.transporte.reservas.domain.Tiquete;
 import com.transporte.reservas.repository.CompraRepository;
 import com.transporte.reservas.repository.TiqueteRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -28,6 +30,9 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
     private final TiqueteRepository tiqueteRepository;
     private final SillaRepository sillaRepository;
     private final ViajeRepository viajeRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public ExpiracionReservasService(
             CompraRepository compraRepository,
@@ -81,7 +86,11 @@ public class ExpiracionReservasService implements ExpiracionReservasHook {
 
         for (Compra candidata : vencidas) {
             Compra compra = compraRepository.findByIdForUpdate(candidata.getIdCompra()).orElse(null);
-            if (compra == null || compra.getEstado() != EstadoCompra.PENDIENTE) {
+            if (compra == null) {
+                continue;
+            }
+            entityManager.refresh(compra);
+            if (compra.getEstado() != EstadoCompra.PENDIENTE) {
                 continue;
             }
             if (compra.getExpiraEn().isAfter(ahora)) {

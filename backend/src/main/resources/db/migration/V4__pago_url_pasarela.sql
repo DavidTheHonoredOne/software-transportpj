@@ -4,4 +4,4 @@
 -- ============================================================================
 
 ALTER TABLE pago
-    ADD COLUMN IF NOT EXISTS url_pasarela VARCHAR(512);
+    ADD COLUMN IF NOT EXISTS url_pasarela VARCHAR(2048);

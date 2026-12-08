@@ -68,7 +68,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
   }, [])
 
   const pendientesUsuario = useQuery({
-    queryKey: ['pagos', 'pendientes'],
+    queryKey: ['pagos', 'pendientes', usuarioId],
     queryFn: () => compraApi.listarPagosPendientes(),
     enabled: usuarioId !== null,
     staleTime: 0,
@@ -224,12 +224,14 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
 
   const retomarPago = () => {
     if (!detallePendiente) return
+    const redirectPrevioMismoPago =
+      contextoPendiente.pagoId === detallePendiente.idPago ? contextoPendiente.redirectUrl : null
     guardarContextoPagoPendiente({
       pagoId: detallePendiente.idPago,
       compraId: reserva.id,
       codigoCompra: detallePendiente.codigoCompra,
       viajeId: detallePendiente.idViaje ?? viaje.id,
-      redirectUrl: detallePendiente.urlPasarela ?? contextoPendiente.redirectUrl ?? null,
+      redirectUrl: detallePendiente.urlPasarela ?? redirectPrevioMismoPago ?? null,
       usuarioId,
     })
     setContextoPendiente(leerContextoPagoPendiente())
@@ -249,8 +251,10 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
     if (otroMetodo) setMetodo((m) => (m === 'tarjeta' ? 'pse' : 'tarjeta'))
   }
 
+  const bloqueoPagoActivo = Boolean(detallePendiente) || mutacionCancelar.isPending
+
   const enviarPago = (solicitud: PagoSolicitud) => {
-    if (enviandoRef.current || mutacion.isPending || vista !== 'formulario' || vencida) return
+    if (enviandoRef.current || mutacion.isPending || bloqueoPagoActivo || vista !== 'formulario' || vencida) return
     enviandoRef.current = true
     mutacion.mutate(solicitud)
   }
@@ -349,7 +353,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
           segundos={segundos}
           idFormulario={metodo === 'tarjeta' ? ID_FORM_TARJETA : ID_FORM_PSE}
           pagando={mutacion.isPending}
-          deshabilitado={vista !== 'formulario' || vencida}
+          deshabilitado={vista !== 'formulario' || vencida || bloqueoPagoActivo}
         />
       </div>
 

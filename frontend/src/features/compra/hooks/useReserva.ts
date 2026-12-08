@@ -73,7 +73,7 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
 
   // Detecta pagos pendientes activos del usuario incluso si cerró la pestaña y perdió sessionStorage.
   const pendientesUsuario = useQuery({
-    queryKey: ['pagos', 'pendientes'],
+    queryKey: ['pagos', 'pendientes', usuarioId],
     queryFn: () => compraApi.listarPagosPendientes(),
     enabled: usuarioId !== null,
     staleTime: 0,
@@ -211,12 +211,14 @@ export function useReserva(viajeId: string, onSillasCambiaron: (sillas: number[]
   const retomarPago = () => {
     if (!pagoPendiente) return
     const ctxPrevio = leerContextoPagoPendiente()
+    const redirectPrevioMismoPago =
+      ctxPrevio.pagoId === pagoPendiente.idPago ? ctxPrevio.redirectUrl : null
     guardarContextoPagoPendiente({
       pagoId: pagoPendiente.idPago,
       compraId: reserva?.id ?? pagoPendiente.reservaId ?? pagoPendiente.codigoCompra,
       codigoCompra: pagoPendiente.codigoCompra,
       viajeId: pagoPendiente.idViaje ?? viajeId,
-      redirectUrl: pagoPendiente.urlPasarela ?? ctxPrevio.redirectUrl ?? null,
+      redirectUrl: pagoPendiente.urlPasarela ?? redirectPrevioMismoPago ?? null,
       usuarioId,
     })
     navigate(urlRetomarPago(pagoPendiente.codigoCompra, pagoPendiente.idPago))
