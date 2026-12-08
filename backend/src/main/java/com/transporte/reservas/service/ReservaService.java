@@ -101,6 +101,12 @@ public class ReservaService {
         if (!viaje.getFechaSalida().isAfter(ahora)) {
             throw ApiException.badRequest("Este viaje ya salió.");
         }
+        if (viaje.getFechaSalida().isBefore(ahora.plusMinutes(15))) {
+            throw ApiException.conflict(
+                    "VENTAS_CERRADAS",
+                    "Las ventas para este viaje cierran 15 minutos antes de la salida."
+            );
+        }
 
         List<Integer> ordenadas = validarYOrdenarSillas(req.sillas(), viaje.getBus().getCapacidad());
 
@@ -199,6 +205,17 @@ public class ReservaService {
         Integer idViaje = compra.getViaje().getIdViaje();
         Viaje viaje = viajeRepository.findDetalleById(idViaje)
                 .orElseThrow(() -> ApiException.notFound("Este viaje no existe."));
+
+        OffsetDateTime ahora = FechaColombia.ahora();
+        if (!viaje.getFechaSalida().isAfter(ahora)) {
+            throw ApiException.badRequest("Este viaje ya salió.");
+        }
+        if (viaje.getFechaSalida().isBefore(ahora.plusMinutes(15))) {
+            throw ApiException.conflict(
+                    "VENTAS_CERRADAS",
+                    "Las ventas para este viaje cierran 15 minutos antes de la salida."
+            );
+        }
 
         List<Integer> solicitadas = validarYOrdenarSillas(
                 req != null ? req.sillas() : null,

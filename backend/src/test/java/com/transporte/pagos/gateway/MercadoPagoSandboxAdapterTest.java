@@ -375,6 +375,10 @@ class MercadoPagoSandboxAdapterTest {
                 responderJson(ex, 200, """
                         {"results":[{"id":1356769414,"status":"rejected","status_detail":"cc_rejected_other_reason"}]}
                         """);
+            } else if (query.contains("external_reference=TRANSP-100-NOTAUTH")) {
+                responderJson(ex, 200, """
+                        {"results":[{"id":1356769416,"status":"not_authorized","status_detail":"NOT_AUTHORIZED"}]}
+                        """);
             } else if (query.contains("external_reference=TRANSP-100-EMPTY")) {
                 responderJson(ex, 200, "{\"results\":[]}");
             } else {
@@ -386,6 +390,7 @@ class MercadoPagoSandboxAdapterTest {
 
         ResultadoPasarela rOk = adaptador.consultarEstado("TRANSP-100-OK", OffsetDateTime.now());
         ResultadoPasarela rRej = adaptador.consultarEstado("TRANSP-100-REJ", OffsetDateTime.now());
+        ResultadoPasarela rNotAuth = adaptador.consultarEstado("TRANSP-100-NOTAUTH", OffsetDateTime.now());
         ResultadoPasarela rEmpty = adaptador.consultarEstado("TRANSP-100-EMPTY", OffsetDateTime.now());
         ResultadoPasarela rPend = adaptador.consultarEstado("TRANSP-100-PEND", OffsetDateTime.now());
 
@@ -397,6 +402,11 @@ class MercadoPagoSandboxAdapterTest {
         assertThat(rRej.mensaje())
                 .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
                 .doesNotContain("cc_rejected_other_reason");
+
+        assertThat(rNotAuth.estado()).isEqualTo(EstadoPago.RECHAZADO);
+        assertThat(rNotAuth.mensaje())
+                .isEqualTo("No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.")
+                .doesNotContain("NOT_AUTHORIZED");
 
         assertThat(rEmpty.estado()).isEqualTo(EstadoPago.PENDIENTE);
         assertThat(rEmpty.mensaje()).isNull();

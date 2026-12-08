@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.transporte.common.FechaColombia;
+import com.transporte.logistica.domain.Viaje;
+import com.transporte.logistica.repository.ViajeRepository;
 import com.transporte.pagos.domain.EstadoPago;
 import com.transporte.pagos.domain.Pago;
 import com.transporte.pagos.domain.TipoPago;
@@ -45,6 +47,9 @@ class PagoFlujosTest {
 
     @Autowired
     private CompraRepository compraRepository;
+
+    @Autowired
+    private ViajeRepository viajeRepository;
 
     @Autowired
     private ExpiracionReservasService expiracionReservasService;
@@ -329,6 +334,114 @@ class PagoFlujosTest {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.estado").value("aprobado"))
                     .andExpect(jsonPath("$.compraId").isString());
+        } finally {
+            mockMvc.perform(put("/admin/rutas/{id}", rutaId)
+                    .header("Authorization", "Bearer " + tokenAdmin)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json(Map.of(
+                            "origen", orig,
+                            "destino", dest,
+                            "duracionMin", 120,
+                            "precio", 40000,
+                            "activa", false
+                    ))));
+        }
+    }
+
+    @Test
+    void rechazaReservaOPagoDentroDeUltimos15MinutosYExpiraPendientesSiBusYaSalio() throws Exception {
+        String tag = String.valueOf(System.nanoTime() % 1_000_000L);
+        String tokenAdmin = login("admin@kamino.test", "Admin1234");
+        String tokenCliente = registrarCliente("a" + tag);
+
+        String orig = "VOrig" + tag;
+        String dest = "VDest" + tag;
+        String rutaId = crearRuta(tokenAdmin, orig, dest);
+        try {
+            String busId = crearBus(tokenAdmin, "7" + tag, "PV-" + tag, 20);
+            String condId = crearConductor(tokenAdmin, "Mateo", "Ventana" + tag);
+            LocalDate fecha = FechaColombia.hoy().plusDays(26);
+            String viajeId = crearViaje(tokenAdmin, rutaId, fecha, "15:00", busId, condId);
+
+            // Viaje que sale en 6 minutos -> rechaza crear reserva por cierre de ventas (15 min antes)
+            Viaje viaje = viajeRepository.findById(Integer.valueOf(viajeId)).orElseThrow();
+            OffsetDateTime salidaEn6Min = FechaColombia.ahora().plusMinutes(6);
+            viaje.setFechaSalida(salidaEn6Min);
+            viaje.setFechaLlegada(salidaEn6Min.plusHours(2));
+            viajeRepository.saveAndFlush(viaje);
+
+            mockMvc.perform(post("/reservas")
+                            .header("Authorization", "Bearer " + tokenCliente)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json(Map.of("viajeId", viajeId, "sillas", List.of(1)))))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.codigo").value("VENTAS_CERRADAS"))
+                    .andExpect(jsonPath("$.mensaje")
+                            .value("Las ventas para este viaje cierran 15 minutos antes de la salida."));
+
+            // Viaje con margen suficiente (> 15 min): se crea reserva, luego faltan 10 min -> rechaza iniciar pago
+            OffsetDateTime salidaEn2Horas = FechaColombia.ahora().plusHours(2);
+            viaje.setFechaSalida(salidaEn2Horas);
+            viaje.setFechaLlegada(salidaEn2Horas.plusHours(2));
+            viajeRepository.saveAndFlush(viaje);
+
+            String reservaId = crearReserva(tokenCliente, viajeId, List.of(1));
+
+            OffsetDateTime salidaEn10Min = FechaColombia.ahora().plusMinutes(10);
+            viaje.setFechaSalida(salidaEn10Min);
+            viaje.setFechaLlegada(salidaEn10Min.plusHours(2));
+            viajeRepository.saveAndFlush(viaje);
+
+            mockMvc.perform(post("/pagos")
+                            .header("Authorization", "Bearer " + tokenCliente)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json(Map.of(
+                                    "reservaId", reservaId,
+                                    "pasajeros", List.of(Map.of(
+                                            "silla", 1,
+                                            "nombre", "Cliente Ventana",
+                                            "documento", "1090777888"
+                                    )),
+                                    "metodo", "pse"
+                            ))))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.codigo").value("VENTAS_CERRADAS"))
+                    .andExpect(jsonPath("$.mensaje")
+                            .value("Las ventas para este viaje cierran 15 minutos antes de la salida."));
+
+            // Con salida a 25 min, inicia pago PSE pendiente; luego el bus ya salió -> expira y desaparece de pendientes
+            OffsetDateTime salidaEn25Min = FechaColombia.ahora().plusMinutes(25);
+            viaje.setFechaSalida(salidaEn25Min);
+            viaje.setFechaLlegada(salidaEn25Min.plusHours(2));
+            viajeRepository.saveAndFlush(viaje);
+
+            mockMvc.perform(post("/pagos")
+                            .header("Authorization", "Bearer " + tokenCliente)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json(Map.of(
+                                    "reservaId", reservaId,
+                                    "pasajeros", List.of(Map.of(
+                                            "silla", 1,
+                                            "nombre", "Cliente Ventana",
+                                            "documento", "1090777888"
+                                    )),
+                                    "metodo", "pse"
+                            ))))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.estado").value("pendiente"));
+
+            OffsetDateTime yaSalio = FechaColombia.ahora().minusMinutes(2);
+            viaje.setFechaSalida(yaSalio);
+            viaje.setFechaLlegada(yaSalio.plusHours(2));
+            viajeRepository.saveAndFlush(viaje);
+
+            mockMvc.perform(get("/pagos/pendientes")
+                            .header("Authorization", "Bearer " + tokenCliente))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(0));
+
+            assertThat(compraRepository.findById(Integer.valueOf(reservaId)).orElseThrow().getEstado())
+                    .isEqualTo(EstadoCompra.EXPIRADA);
         } finally {
             mockMvc.perform(put("/admin/rutas/{id}", rutaId)
                     .header("Authorization", "Bearer " + tokenAdmin)

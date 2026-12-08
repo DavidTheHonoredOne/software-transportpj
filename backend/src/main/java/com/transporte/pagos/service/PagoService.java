@@ -116,6 +116,17 @@ public class PagoService {
         if (compra.getEstado() != EstadoCompra.PENDIENTE) {
             throw ApiException.conflict("RESERVA_NO_ACTIVA", "La reserva ya no está activa.");
         }
+        OffsetDateTime ahora = FechaColombia.ahora();
+        OffsetDateTime fechaSalida = compra.getViaje().getFechaSalida();
+        if (!fechaSalida.isAfter(ahora)) {
+            throw ApiException.conflict("VENTAS_CERRADAS", "Este viaje ya salió.");
+        }
+        if (fechaSalida.isBefore(ahora.plusMinutes(15))) {
+            throw ApiException.conflict(
+                    "VENTAS_CERRADAS",
+                    "Las ventas para este viaje cierran 15 minutos antes de la salida."
+            );
+        }
         // Evita un doble cobro concurrente bajo el bloqueo FOR UPDATE de la compra.
         if (pagoRepository.findFirstByCompraIdCompraAndTipoAndEstadoOrderByFechaHoraDesc(
                 idCompra, TipoPago.COBRO, EstadoPago.PENDIENTE).isPresent()) {
@@ -188,9 +199,8 @@ public class PagoService {
     }
 
     public PagoResponse consultarPago(String idTexto, UsuarioAutenticado auth) {
-        Integer idPago = parsearId(idTexto, "El pago no existe.");
-
         expiracionReservasService.liberarReservasExpiradas();
+        Integer idPago = resolverIdPago(idTexto, auth);
 
         ConsultaPagoPendiente lectura = readOnlyTx.execute(status -> {
             Pago pago = pagoRepository.findDetalleByIdPago(idPago)
@@ -285,10 +295,12 @@ public class PagoService {
                 return List.of();
             }
 
+            OffsetDateTime ahora = FechaColombia.ahora();
             Map<Integer, Pago> pagoPorCompra = new LinkedHashMap<>();
             for (Pago p : pendientes) {
                 Compra c = p.getCompra();
-                if (SincronizadorPagoPendienteService.esCompraReservadaVigente(c)) {
+                if (SincronizadorPagoPendienteService.esCompraReservadaVigente(c)
+                        && c.getViaje().getFechaSalida().isAfter(ahora)) {
                     pagoPorCompra.putIfAbsent(c.getIdCompra(), p);
                 }
             }
@@ -430,6 +442,33 @@ public class PagoService {
             case "pse" -> MetodoPago.PSE;
             default -> throw ApiException.badRequest("El método de pago debe ser tarjeta o pse.");
         };
+    }
+
+    private Integer resolverIdPago(String idTexto, UsuarioAutenticado auth) {
+        if (!isBlank(idTexto) && idTexto.trim().toUpperCase(Locale.ROOT).startsWith("TRANSP-")) {
+            String ref = idTexto.trim();
+            Integer encontrado = readOnlyTx.execute(status -> {
+                List<Integer> ids = entityManager.createQuery("""
+                                SELECT p.idPago FROM Pago p
+                                JOIN p.compra c
+                                WHERE c.usuario.idUsuario = :idUsuario
+                                  AND p.tipo = :tipo
+                                  AND p.refPasarela = :ref
+                                ORDER BY p.fechaHora DESC
+                                """, Integer.class)
+                        .setParameter("idUsuario", auth.idUsuario())
+                        .setParameter("tipo", TipoPago.COBRO)
+                        .setParameter("ref", ref)
+                        .setMaxResults(1)
+                        .getResultList();
+                return ids.isEmpty() ? null : ids.get(0);
+            });
+            if (encontrado == null) {
+                throw ApiException.notFound("El pago no existe.");
+            }
+            return encontrado;
+        }
+        return parsearId(idTexto, "El pago no existe.");
     }
 
     private static Integer parsearId(String idTexto, String mensajeNoEncontrado) {
