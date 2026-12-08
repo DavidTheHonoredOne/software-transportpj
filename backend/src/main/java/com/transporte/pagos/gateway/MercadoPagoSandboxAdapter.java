@@ -52,8 +52,9 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
     private static final Duration TIMEOUT_PETICION = Duration.ofSeconds(8);
     private static final DateTimeFormatter FORMATO_EXPIRACION_MP =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
-    private static final int MAX_MENSAJE = 255;
     private static final int MAX_REFERENCIA = 100;
+    private static final String MENSAJE_RECHAZO_GENERICO =
+            "No pudimos procesar tu pago. Verifica los datos ingresados o intenta con otro medio de pago.";
     private static final Set<String> TITULARES_SANDBOX = Set.of("APRO", "OTHE", "FUND", "CONT");
 
     private static final Map<String, String> BANCOS_PSE_COLOMBIA = Map.of(
@@ -199,7 +200,7 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             String status = resolverEstadoCrudo(ordenJson, paymentNode);
             String statusDetail = resolverDetalleCrudo(ordenJson, paymentNode);
             EstadoPago estado = mapearEstado(status);
-            String mensaje = estado == EstadoPago.RECHAZADO ? mensajeRechazo(status, statusDetail) : null;
+            String mensaje = estado == EstadoPago.RECHAZADO ? MENSAJE_RECHAZO_GENERICO : null;
 
             if (estado == EstadoPago.RECHAZADO) {
                 log.warn("Mercado Pago tarjeta no aprobada. idCompra={} ref={} status={} statusDetail={}",
@@ -332,7 +333,11 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             String status = resolverEstadoCrudo(ordenJson, paymentNode);
             String statusDetail = resolverDetalleCrudo(ordenJson, paymentNode);
             EstadoPago estado = mapearEstado(status);
-            String mensaje = estado == EstadoPago.RECHAZADO ? mensajeRechazo(status, statusDetail) : null;
+            String mensaje = estado == EstadoPago.RECHAZADO ? MENSAJE_RECHAZO_GENERICO : null;
+            if (estado == EstadoPago.RECHAZADO) {
+                log.warn("Mercado Pago orden no aprobada. ref={} status={} statusDetail={}",
+                        refPasarela, status, statusDetail);
+            }
             boolean enProceso = estado == EstadoPago.PENDIENTE;
             return new ResultadoPasarela(estado, refPasarela, mensaje, null, enProceso);
         } catch (InterruptedException e) {
@@ -388,10 +393,12 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
             if (hayEnProceso) {
                 return new ResultadoPasarela(EstadoPago.PENDIENTE, refPasarela, null, null, true);
             }
+            log.warn("Mercado Pago PSE no aprobado. ref={} status={} statusDetail={}",
+                    refPasarela, ultimoRechazoStatus, ultimoRechazoDetail);
             return new ResultadoPasarela(
                     EstadoPago.RECHAZADO,
                     refPasarela,
-                    mensajeRechazo(ultimoRechazoStatus, ultimoRechazoDetail)
+                    MENSAJE_RECHAZO_GENERICO
             );
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -543,7 +550,7 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
         }
         log.warn("Mercado Pago rechazó {} (HTTP 402). idCompra={} ref={} statusDetail={}",
                 operacion, idCompra, orderId, statusDetail);
-        return new ResultadoPasarela(EstadoPago.RECHAZADO, orderId, mensajeRechazo("rejected", statusDetail));
+        return new ResultadoPasarela(EstadoPago.RECHAZADO, orderId, MENSAJE_RECHAZO_GENERICO);
     }
 
     private RespuestaHttp enviarJson(
@@ -742,15 +749,6 @@ public class MercadoPagoSandboxAdapter implements AdaptadorPasarela {
                     EstadoPago.PENDIENTE;
             default -> EstadoPago.RECHAZADO;
         };
-    }
-
-    private static String mensajeRechazo(String status, String statusDetail) {
-        String detalle = !isBlank(statusDetail) ? statusDetail.trim() : (!isBlank(status) ? status.trim() : "");
-        if (detalle.isEmpty()) {
-            return "Pago no aprobado por Mercado Pago.";
-        }
-        String detalleAcotado = acortar(detalle, 120);
-        return acortar("Pago no aprobado por Mercado Pago (" + detalleAcotado + ").", MAX_MENSAJE);
     }
 
     private static ApiException reembolsoNoDisponible() {

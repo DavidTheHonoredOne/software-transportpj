@@ -101,15 +101,7 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
           }
           guardarContextoPagoPendiente(contexto)
           setContextoPendiente(leerContextoPagoPendiente())
-          // Se omite 'noopener' en features porque la especificación HTML fuerza retorno null aun si abrió;
-          // anulamos opener inmediatamente después para conservar la protección contra tabnapping.
-          const nuevaVentana = window.open(pago.redirectUrl, '_blank')
-          if (!nuevaVentana) {
-            window.location.assign(pago.redirectUrl)
-            return
-          }
-          nuevaVentana.opener = null
-          navigate(urlRetomarPago(codigoCompra, pago.id))
+          window.location.assign(pago.redirectUrl)
           return
         }
         setPagoPendienteId(pago.id)
