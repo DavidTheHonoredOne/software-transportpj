@@ -84,6 +84,10 @@ const cruceCon = (viajes: ViajeAdmin[], nuevo: Intervalo | null) =>
     return seSolapan(i.inicio, i.fin, nuevo.inicio, nuevo.fin)
   }) : undefined
 
+/** Solo se programa con buses que no estén en mantenimiento ni inactivos, y con conductores activos. */
+const busOperativo = (estado: string) => estado !== 'mantenimiento' && estado !== 'inactivo'
+const conductorOperativo = (estado: string) => estado !== 'inactivo'
+
 const ocupadoTexto = (v: ViajeAdmin) => `Ocupado de ${formatearHora(v.salida)} a ${formatearHora(v.llegada)}`
 
 /** Formulario para programar un viaje: ruta, fecha, hora, bus y conductor sin cruces de horario. */
@@ -117,37 +121,39 @@ export function AdminProgramarViaje() {
   )
 
   const rutas = useMemo(() => (rutasQuery.data ?? []).filter((r) => r.activa), [rutasQuery.data])
-  const buses = useMemo(() => busesQuery.data ?? [], [busesQuery.data])
-  const conductores = useMemo(() => conductoresQuery.data ?? [], [conductoresQuery.data])
+  // Los fuera de servicio no se muestran en los selectores ni en el tablero de disponibilidad.
+  const buses = useMemo(() => (busesQuery.data ?? []).filter((b) => busOperativo(b.estado)), [busesQuery.data])
+  const conductores = useMemo(
+    () => (conductoresQuery.data ?? []).filter((c) => conductorOperativo(c.estado)),
+    [conductoresQuery.data],
+  )
 
   const ruta = rutas.find((r) => r.id === rutaSel) ?? rutas[0]
   const nuevo: Intervalo | null =
     ruta && horaValida ? { inicio: minutosDeHora(hora), fin: minutosDeHora(hora) + ruta.duracionMin } : null
 
-  const busOperativo = (estado: string) => estado !== 'mantenimiento' && estado !== 'inactivo'
   const viajesDeBus = (id: string) => viajesDia.filter((v) => v.busId === id)
   const viajesDeConductor = (id: string) => viajesDia.filter((v) => v.conductorId === id)
 
   const busLibre = (id: string, intervalo = nuevo) => !cruceCon(viajesDeBus(id), intervalo)
   const conductorLibre = (id: string, intervalo = nuevo) => !cruceCon(viajesDeConductor(id), intervalo)
 
-  // Orden de las listas: primero los libres, luego los ocupados y al final los fuera de servicio.
-  const rangoBus = (b: (typeof buses)[number]) => (!busOperativo(b.estado) ? 2 : viajesQuery.isSuccess && !busLibre(b.id) ? 1 : 0)
-  const rangoConductor = (c: (typeof conductores)[number]) =>
-    c.estado === 'inactivo' ? 2 : viajesQuery.isSuccess && !conductorLibre(c.id) ? 1 : 0
+  // Orden de las listas: primero los libres, luego los ocupados.
+  const rangoBus = (b: (typeof buses)[number]) => (viajesQuery.isSuccess && !busLibre(b.id) ? 1 : 0)
+  const rangoConductor = (c: (typeof conductores)[number]) => (viajesQuery.isSuccess && !conductorLibre(c.id) ? 1 : 0)
   const busesOrdenados = [...buses].sort((a, b) => rangoBus(a) - rangoBus(b))
   const conductoresOrdenados = [...conductores].sort((a, b) => rangoConductor(a) - rangoConductor(b))
 
-  // Si no se ha elegido, se propone el primero operativo y libre en ese horario.
+  // Si no se ha elegido (o lo elegido salió de servicio), se propone el primero libre en ese horario.
   const busId =
-    busSel ||
-    buses.find((b) => busOperativo(b.estado) && busLibre(b.id))?.id ||
-    buses.find((b) => busOperativo(b.estado))?.id ||
+    (buses.some((b) => b.id === busSel) ? busSel : '') ||
+    buses.find((b) => busLibre(b.id))?.id ||
+    buses[0]?.id ||
     ''
   const conductorId =
-    conductorSel ||
-    conductores.find((c) => c.estado !== 'inactivo' && conductorLibre(c.id))?.id ||
-    conductores.find((c) => c.estado !== 'inactivo')?.id ||
+    (conductores.some((c) => c.id === conductorSel) ? conductorSel : '') ||
+    conductores.find((c) => conductorLibre(c.id))?.id ||
+    conductores[0]?.id ||
     ''
   const bus = buses.find((b) => b.id === busId)
   const conductor = conductores.find((c) => c.id === conductorId)
@@ -158,8 +164,8 @@ export function AdminProgramarViaje() {
   const agendaLista = viajesQuery.isSuccess
 
   // Primer bus / conductor libre distinto del elegido (para el botón "Usar …")
-  const otroBusLibre = buses.find((b) => b.id !== busId && busOperativo(b.estado) && busLibre(b.id))
-  const otroConductorLibre = conductores.find((c) => c.id !== conductorId && c.estado !== 'inactivo' && conductorLibre(c.id))
+  const otroBusLibre = buses.find((b) => b.id !== busId && busLibre(b.id))
+  const otroConductorLibre = conductores.find((c) => c.id !== conductorId && conductorLibre(c.id))
 
   // Próximas horas (cada 15 min) en que el bus y el conductor elegidos no tienen cruces.
   const sugerencias: number[] = []
@@ -328,7 +334,7 @@ export function AdminProgramarViaje() {
             libre: false,
             titulo: `Bus N.º ${bus.numero} no está libre de ${rango}`,
             detalle: libresTexto(
-              buses.filter((b) => b.id !== bus.id && busOperativo(b.estado) && busLibre(b.id)).map((b) => `N.º ${b.numero}`),
+              buses.filter((b) => b.id !== bus.id && busLibre(b.id)).map((b) => `N.º ${b.numero}`),
               'No hay otro bus libre a esa hora.',
             ),
           }
@@ -342,7 +348,7 @@ export function AdminProgramarViaje() {
             titulo: `${nombre} no está libre de ${rango}`,
             detalle: libresTexto(
               conductores
-                .filter((c) => c.id !== conductor.id && c.estado !== 'inactivo' && conductorLibre(c.id))
+                .filter((c) => c.id !== conductor.id && conductorLibre(c.id))
                 .map((c) => `${c.nombres} ${c.apellidos}`),
               'No hay otro conductor libre a esa hora.',
             ),
@@ -465,12 +471,9 @@ export function AdminProgramarViaje() {
               >
                 {busesOrdenados.map((b) => {
                   const choque = cruceCon(viajesDeBus(b.id), nuevo)
-                  const operativo = busOperativo(b.estado)
-                  const estado = !operativo
-                    ? b.estado === 'mantenimiento' ? 'En mantenimiento' : 'Inactivo'
-                    : !agendaLista ? 'Consultando…' : choque ? ocupadoTexto(choque) : 'Disponible'
+                  const estado = !agendaLista ? 'Consultando…' : choque ? ocupadoTexto(choque) : 'Disponible'
                   return (
-                    <option key={b.id} value={b.id} disabled={!operativo || (agendaLista && Boolean(choque))}>
+                    <option key={b.id} value={b.id} disabled={agendaLista && Boolean(choque)}>
                       N.º {b.numero} · {b.placa} — {estado}
                     </option>
                   )
@@ -514,10 +517,9 @@ export function AdminProgramarViaje() {
               >
                 {conductoresOrdenados.map((c) => {
                   const choque = cruceCon(viajesDeConductor(c.id), nuevo)
-                  const inactivo = c.estado === 'inactivo'
-                  const estado = inactivo ? 'Inactivo' : !agendaLista ? 'Consultando…' : choque ? ocupadoTexto(choque) : 'Disponible'
+                  const estado = !agendaLista ? 'Consultando…' : choque ? ocupadoTexto(choque) : 'Disponible'
                   return (
-                    <option key={c.id} value={c.id} disabled={inactivo || (agendaLista && Boolean(choque))}>
+                    <option key={c.id} value={c.id} disabled={agendaLista && Boolean(choque)}>
                       {c.nombres} {c.apellidos} — {estado}
                     </option>
                   )

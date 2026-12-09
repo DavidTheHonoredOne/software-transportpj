@@ -4,6 +4,7 @@ import {
   fechaColombiaMasDias,
   generarTag,
   obtenerTokenAdmin,
+  programarViajeAisladoApi,
   vigilarSaludNavegador,
 } from './helpers/qa'
 
@@ -319,6 +320,11 @@ test.describe('Fase 2.6: Administración, control de roles (403) y validaciones 
     await promAgendaRecargada
 
     // 2. Bloqueo previo: a las 06:15 el Bus 1 ya está ocupado y la pantalla no deja enviar el viaje
+    //    Tras programar, el formulario limpia bus y conductor: se elige el Bus 1 explícitamente.
+    //    A las 06:15 su opción ya sale deshabilitada ("Ocupado"), así que se elige en una hora en
+    //    que está libre (horaCruce, aún sin viajes) y luego se pasa a horaSolapada.
+    await elegirHora(page, horaCruce)
+    await page.locator('#viaje-bus').selectOption(bus1.id)
     await elegirHora(page, horaSolapada)
     await page.locator('#viaje-conductor').selectOption(cond2.id)
     await expect(page.locator('#viaje-bus')).toHaveValue(bus1.id)
@@ -377,6 +383,206 @@ test.describe('Fase 2.6: Administración, control de roles (403) y validaciones 
     await page.getByRole('button', { name: 'Programar viaje' }).click()
     await expect(page.getByText(/Viaje programado:/)).toBeVisible()
     await expect(page.getByText(`Bus N.º ${bus2.numero} · ${cond2.nombres} ${cond2.apellidos}`)).toBeVisible()
+    salud.verificarSinErrores()
+  })
+
+  test('admin cambia estado de buses y conductores: botón bloqueado mientras carga, 409 con mensaje sin cambiar estado y los fuera de servicio salen de Programar viaje', async ({
+    page,
+    request,
+  }) => {
+    const salud = vigilarSaludNavegador(page)
+    const tag = generarTag()
+    const tokenAdmin = await obtenerTokenAdmin(request)
+    const headers = { Authorization: `Bearer ${tokenAdmin}` }
+
+    // Bus y conductor libres (sin viajes) y otro par con un viaje programado (para el 409).
+    const busLibreRes = await request.post(`${API_BASE}/admin/buses`, {
+      headers,
+      data: { numero: `E${tag.slice(0, 6)}`, placa: generarPlacaFormulario('E'), capacidad: 40 },
+    })
+    expect(busLibreRes.status()).toBe(201)
+    const busLibre = (await busLibreRes.json()) as { id: string; numero: string }
+    const condLibreRes = await request.post(`${API_BASE}/admin/conductores`, {
+      headers,
+      data: { nombres: 'Lucía', apellidos: `Estado${tag.slice(-4)}`, licencia: 'C2' },
+    })
+    expect(condLibreRes.status()).toBe(201)
+    const condLibre = (await condLibreRes.json()) as { id: string; nombres: string; apellidos: string }
+    const conViaje = await programarViajeAisladoApi(request, { fecha: fechaColombiaMasDias(3), hora: '09:45' })
+
+    await ingresarComoAdmin(page)
+
+    // ── Buses ──
+    await page.getByRole('link', { name: 'Buses', exact: true }).click()
+    await expect(page).toHaveURL('/admin/buses')
+
+    // 1. Mantenimiento con 200: el botón queda deshabilitado mientras responde y el estado
+    //    solo cambia después del 200.
+    await page.locator('#buscar-bus').fill(busLibre.numero)
+    const filaBus = page.locator('tbody tr').filter({ hasText: `N.º ${busLibre.numero}` })
+    await expect(filaBus).toContainText('Disponible')
+    let liberarPatch: () => void = () => {}
+    const patchRetenido = new Promise<void>((r) => (liberarPatch = r))
+    await page.route(`**/api/admin/buses/${busLibre.id}/estado`, async (route) => {
+      await patchRetenido
+      await route.continue()
+    })
+    const botonBus = filaBus.getByRole('button', { name: `Acciones del bus N.º ${busLibre.numero}` })
+    await botonBus.click()
+    await page.getByRole('menuitem', { name: 'Enviar a mantenimiento' }).click()
+    await expect(botonBus).toBeDisabled()
+    await expect(filaBus).toContainText('Disponible')
+    const resMant = page.waitForResponse((res) => res.url().endsWith(`/admin/buses/${busLibre.id}/estado`))
+    liberarPatch()
+    expect((await resMant).status()).toBe(200)
+    await expect(filaBus).toContainText('Mantenimiento')
+    await expect(botonBus).toBeEnabled()
+    await page.unroute(`**/api/admin/buses/${busLibre.id}/estado`)
+
+    // 2. 409 BUS_CON_VIAJES_PROGRAMADOS (backend real): modal según la acción y el estado no cambia.
+    const modal = page.getByRole('dialog')
+    await page.locator('#buscar-bus').fill(conViaje.busNumero)
+    const filaBusViaje = page.locator('tbody tr').filter({ hasText: `N.º ${conViaje.busNumero}` })
+    await expect(filaBusViaje).toBeVisible()
+    const estadoAntes = (await filaBusViaje.innerText()).match(/Disponible|Con viaje asignado|En viaje/)?.[0]
+    expect(estadoAntes).toBeTruthy()
+    const botonBusViaje = filaBusViaje.getByRole('button', { name: `Acciones del bus N.º ${conViaje.busNumero}` })
+    const urlEstadoBusViaje = `**/api/admin/buses/${conViaje.busId}/estado`
+
+    for (const [accion, verbo] of [
+      ['Enviar a mantenimiento', 'poner en mantenimiento'],
+      ['Desactivar', 'inactivar'],
+    ] as const) {
+      await botonBusViaje.click()
+      const res409 = page.waitForResponse((res) => res.url().endsWith(`/admin/buses/${conViaje.busId}/estado`))
+      await page.getByRole('menuitem', { name: accion }).click()
+      const r409 = await res409
+      expect(r409.status()).toBe(409)
+      expect(((await r409.json()) as { codigo: string }).codigo).toBe('BUS_CON_VIAJES_PROGRAMADOS')
+      await expect(modal).toBeVisible()
+      await expect(modal.getByRole('heading')).toHaveText(`No se puede ${verbo} el bus N.º ${conViaje.busNumero}`)
+      await expect(modal).toContainText(
+        'Tiene viajes programados. Podrás cambiar su estado cuando esos viajes terminen o los reasignes a otro bus.',
+      )
+      await expect(modal.getByRole('link', { name: 'Ver sus viajes' })).toHaveAttribute('href', '/admin/viajes')
+      await modal.getByRole('button', { name: 'Entendido' }).click()
+      await expect(modal).toBeHidden()
+      await expect(filaBusViaje).toContainText(estadoAntes!)
+    }
+
+    // 3. BUS_EN_RUTA y un código desconocido (simulados: no se puede crear un viaje que ya esté rodando).
+    await page.route(
+      urlEstadoBusViaje,
+      (route) =>
+        route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ codigo: 'BUS_EN_RUTA', mensaje: 'El bus está en ruta.', detalles: {} }),
+        }),
+      { times: 1 },
+    )
+    await botonBusViaje.click()
+    await page.getByRole('menuitem', { name: 'Desactivar' }).click()
+    await expect(modal.getByRole('heading')).toHaveText(`El bus N.º ${conViaje.busNumero} está en ruta ahora`)
+    await expect(modal).toContainText('Espera a que termine el viaje para cambiar su estado.')
+    await expect(modal.getByRole('link', { name: 'Ver sus viajes' })).toHaveCount(0)
+    await modal.getByRole('button', { name: 'Entendido' }).click()
+    await expect(filaBusViaje).toContainText(estadoAntes!)
+
+    const mensajeOtro = 'El bus tiene una revisión técnica pendiente.'
+    await page.route(
+      urlEstadoBusViaje,
+      (route) =>
+        route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ codigo: 'OTRO_CODIGO', mensaje: mensajeOtro, detalles: {} }),
+        }),
+      { times: 1 },
+    )
+    await botonBusViaje.click()
+    await page.getByRole('menuitem', { name: 'Desactivar' }).click()
+    await expect(modal.getByRole('heading')).toHaveText('No se pudo cambiar el estado')
+    await expect(modal).toContainText(mensajeOtro)
+    await modal.getByRole('button', { name: 'Entendido' }).click()
+    await expect(filaBusViaje).toContainText(estadoAntes!)
+    await expect(filaBusViaje).not.toContainText('Inactivo')
+
+    // ── Conductores ──
+    await page.getByRole('link', { name: 'Conductores', exact: true }).click()
+    await expect(page).toHaveURL('/admin/conductores')
+    const nombreLibre = `${condLibre.nombres} ${condLibre.apellidos}`
+    await page.locator('#buscar-conductor').fill(condLibre.apellidos)
+    const filaCond = page.locator('tbody tr').filter({ hasText: nombreLibre })
+    await expect(filaCond).toContainText('Disponible')
+    await filaCond.getByRole('button', { name: `Acciones de ${nombreLibre}` }).click()
+    const resInactivo = page.waitForResponse((res) => res.url().endsWith(`/admin/conductores/${condLibre.id}/estado`))
+    await page.getByRole('menuitem', { name: 'Desactivar' }).click()
+    expect((await resInactivo).status()).toBe(200)
+    await expect(filaCond).toContainText('Inactivo')
+
+    // CONDUCTOR_EN_RUTA (simulado) y CONDUCTOR_CON_VIAJES_PROGRAMADOS (backend real).
+    const condViajeRes = await request.get(`${API_BASE}/admin/conductores`, { headers })
+    const condViaje = ((await condViajeRes.json()) as Array<{ id: string; nombres: string; apellidos: string }>).find(
+      (c) => c.id === conViaje.conductorId,
+    )!
+    const nombreViaje = `${condViaje.nombres} ${condViaje.apellidos}`
+    await page.locator('#buscar-conductor').fill(condViaje.apellidos)
+    const filaCondViaje = page.locator('tbody tr').filter({ hasText: nombreViaje })
+    const botonCondViaje = filaCondViaje.getByRole('button', { name: `Acciones de ${nombreViaje}` })
+
+    await page.route(
+      `**/api/admin/conductores/${conViaje.conductorId}/estado`,
+      (route) =>
+        route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ codigo: 'CONDUCTOR_EN_RUTA', mensaje: 'El conductor está en ruta.', detalles: {} }),
+        }),
+      { times: 1 },
+    )
+    await botonCondViaje.click()
+    await page.getByRole('menuitem', { name: 'Desactivar' }).click()
+    await expect(modal.getByRole('heading')).toHaveText(`${nombreViaje} está en ruta ahora`)
+    await expect(modal).toContainText('Espera a que termine el viaje para cambiar su estado.')
+    await expect(modal.getByRole('link', { name: 'Ver sus viajes' })).toHaveCount(0)
+    await modal.getByRole('button', { name: 'Entendido' }).click()
+    await expect(filaCondViaje).not.toContainText('Inactivo')
+
+    await botonCondViaje.click()
+    const res409Cond = page.waitForResponse((res) => res.url().endsWith(`/admin/conductores/${conViaje.conductorId}/estado`))
+    await page.getByRole('menuitem', { name: 'Desactivar' }).click()
+    const r409Cond = await res409Cond
+    expect(r409Cond.status()).toBe(409)
+    expect(((await r409Cond.json()) as { codigo: string }).codigo).toBe('CONDUCTOR_CON_VIAJES_PROGRAMADOS')
+    await expect(modal.getByRole('heading')).toHaveText(`No se puede inactivar a ${nombreViaje}`)
+    await expect(modal).toContainText(
+      'Tiene viajes programados. Podrás cambiar su estado cuando esos viajes terminen o los reasignes a otro conductor.',
+    )
+    await expect(filaCondViaje).not.toContainText('Inactivo')
+    await modal.getByRole('link', { name: 'Ver sus viajes' }).click()
+    await expect(page).toHaveURL('/admin/viajes')
+    await expect(modal).toBeHidden()
+
+    // ── Programar viaje: el bus en mantenimiento y el conductor inactivo ya no aparecen ──
+    await page.getByRole('link', { name: 'Programar viaje', exact: true }).click()
+    await expect(page).toHaveURL('/admin/viajes/programar')
+    await expect(page.locator('#viaje-bus option').first()).toBeAttached()
+    await expect(page.locator('#viaje-bus option', { hasText: `N.º ${busLibre.numero} ·` })).toHaveCount(0)
+    await expect(page.locator('#viaje-conductor option', { hasText: nombreLibre })).toHaveCount(0)
+    await expect(page.locator('#viaje-bus option', { hasText: `N.º ${conViaje.busNumero} ·` })).toHaveCount(1)
+
+    // Reactivar los dos para no dejar datos fuera de servicio en el backend.
+    const reactivarBus = await request.patch(`${API_BASE}/admin/buses/${busLibre.id}/estado`, {
+      headers,
+      data: { estado: 'disponible' },
+    })
+    expect(reactivarBus.status()).toBe(200)
+    const reactivarCond = await request.patch(`${API_BASE}/admin/conductores/${condLibre.id}/estado`, {
+      headers,
+      data: { estado: 'disponible' },
+    })
+    expect(reactivarCond.status()).toBe(200)
     salud.verificarSinErrores()
   })
 })

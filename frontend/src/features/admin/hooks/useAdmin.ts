@@ -105,7 +105,7 @@ export function useProgramarViaje() {
   })
 }
 
-// ── Admin v2 (endpoints pendientes de backend) ──
+// ── Admin v2 (cancelar, eliminar y editar siguen pendientes de backend; cambio de estado ya existe) ──
 
 function useInvalidarFlota() {
   const qc = useQueryClient()
@@ -129,8 +129,24 @@ export function useCancelarViaje() {
   })
 }
 
+/**
+ * Tras un cambio de estado (200) se recargan buses, conductores, la agenda de Programar viaje
+ * y la disponibilidad pública (['viajes', 'disponibilidad', …] cuelga de ['viajes']).
+ * Devuelve la promesa para que la mutación siga "pendiente" hasta tener los datos nuevos.
+ */
+function useInvalidarTrasCambioEstado() {
+  const qc = useQueryClient()
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: adminKeys.buses }),
+      qc.invalidateQueries({ queryKey: adminKeys.conductores }),
+      qc.invalidateQueries({ queryKey: ['admin', 'viajes'] }),
+      qc.invalidateQueries({ queryKey: ['viajes'] }),
+    ])
+}
+
 export function useCambiarEstadoBus() {
-  const invalidar = useInvalidarFlota()
+  const invalidar = useInvalidarTrasCambioEstado()
   return useMutation({
     mutationFn: ({ id, estado }: { id: string; estado: EstadoBusManual }) => adminApi.cambiarEstadoBus(id, estado),
     onSuccess: invalidar,
@@ -151,7 +167,7 @@ export function useActualizarConductor() {
 }
 
 export function useCambiarEstadoConductor() {
-  const invalidar = useInvalidarFlota()
+  const invalidar = useInvalidarTrasCambioEstado()
   return useMutation({
     mutationFn: ({ id, estado }: { id: string; estado: EstadoConductorManual }) =>
       adminApi.cambiarEstadoConductor(id, estado),

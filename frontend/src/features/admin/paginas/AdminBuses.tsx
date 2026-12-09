@@ -15,10 +15,12 @@ import { FiltroEstados, type OpcionFiltro } from '../componentes/FiltroEstados'
 import { FormularioBus } from '../componentes/FormularioBus'
 import { InsigniaEstado } from '../componentes/InsigniaEstado'
 import { MenuAcciones, type AccionMenu } from '../componentes/MenuAcciones'
+import { ModalErrorEstado } from '../componentes/ModalErrorEstado'
 import { ModalConfirmar } from '../componentes/ModalConfirmar'
 import { PanelLateral } from '../componentes/PanelLateral'
 import { PlacaBus } from '../componentes/PlacaBus'
 import { TarjetasResumen, type DatoResumen } from '../componentes/TarjetasResumen'
+import { errorEstadoBus, type ContenidoErrorEstado } from '../errorEstado'
 import { useBusesAdmin, useCambiarEstadoBus, useEliminarBus } from '../hooks/useAdmin'
 
 type Filtro = 'todos' | 'operando' | 'mantenimiento' | 'inactivo'
@@ -42,7 +44,10 @@ export function AdminBuses() {
   const [guardando, setGuardando] = useState(false)
   const [aEliminar, setAEliminar] = useState<Bus | null>(null)
   const [errorEliminar, setErrorEliminar] = useState<string | null>(null)
-  const [errorAccion, setErrorAccion] = useState<string | null>(null)
+  // Por qué el servidor rechazó un cambio de estado (409 u otro error): se explica en un modal.
+  const [errorEstado, setErrorEstado] = useState<ContenidoErrorEstado | null>(null)
+  // Buses con un cambio de estado en curso: su botón de acciones queda deshabilitado.
+  const [procesando, setProcesando] = useState<ReadonlySet<string>>(() => new Set())
 
   const buses = useMemo(() => busesQuery.data ?? [], [busesQuery.data])
   const cuenta = (f: (b: Bus) => boolean) => buses.filter(f).length
@@ -79,15 +84,23 @@ export function AdminBuses() {
 
   const mostrarProximo = buses.some((b) => b.proximoViaje !== undefined)
 
-  const ponerEstado = (bus: Bus, estado: EstadoBusManual) => {
-    setErrorAccion(null)
-    cambiarEstado.mutate(
-      { id: bus.id, estado },
-      {
-        onSuccess: () => emitirToast(`El bus ${TEXTO_ESTADO[estado]}.`),
-        onError: (e) => setErrorAccion(`Bus N.º ${bus.numero}: ${leerErrorApi(e).mensaje}`),
-      },
-    )
+  // El estado en pantalla solo cambia cuando el servidor responde 200 (se recarga la lista);
+  // con un error (p. ej. 409) se explica en un modal y el bus queda como estaba.
+  const ponerEstado = async (bus: Bus, estado: EstadoBusManual) => {
+    if (procesando.has(bus.id)) return
+    setProcesando((s) => new Set(s).add(bus.id))
+    try {
+      await cambiarEstado.mutateAsync({ id: bus.id, estado })
+      emitirToast(`El bus ${TEXTO_ESTADO[estado]}.`)
+    } catch (e) {
+      setErrorEstado(errorEstadoBus(leerErrorApi(e), bus.numero, estado))
+    } finally {
+      setProcesando((s) => {
+        const otro = new Set(s)
+        otro.delete(bus.id)
+        return otro
+      })
+    }
   }
 
   const confirmarEliminar = () => {
@@ -106,14 +119,14 @@ export function AdminBuses() {
     const acciones: AccionMenu[] = []
     if (capacidadesAdmin.estadoBus) {
       if (bus.estado === 'mantenimiento') {
-        acciones.push({ texto: 'Marcar disponible', icono: 'check', onElegir: () => ponerEstado(bus, 'disponible') })
+        acciones.push({ texto: 'Marcar disponible', icono: 'check', onElegir: () => void ponerEstado(bus, 'disponible') })
       } else if (bus.estado !== 'inactivo') {
-        acciones.push({ texto: 'Enviar a mantenimiento', icono: 'herramienta', onElegir: () => ponerEstado(bus, 'mantenimiento') })
+        acciones.push({ texto: 'Enviar a mantenimiento', icono: 'herramienta', onElegir: () => void ponerEstado(bus, 'mantenimiento') })
       }
       acciones.push(
         bus.estado === 'inactivo'
-          ? { texto: 'Reactivar', icono: 'check', onElegir: () => ponerEstado(bus, 'disponible') }
-          : { texto: 'Desactivar', icono: 'x', onElegir: () => ponerEstado(bus, 'inactivo') },
+          ? { texto: 'Reactivar', icono: 'check', onElegir: () => void ponerEstado(bus, 'disponible') }
+          : { texto: 'Desactivar', icono: 'x', onElegir: () => void ponerEstado(bus, 'inactivo') },
       )
     }
     if (!capacidadesAdmin.eliminarBus) return acciones
@@ -151,12 +164,6 @@ export function AdminBuses() {
       <div className="mt-6">
         <TarjetasResumen datos={tarjetas} />
       </div>
-
-      {errorAccion && (
-        <Aviso className="mt-5" titulo="No se pudo cambiar el estado">
-          {errorAccion}
-        </Aviso>
-      )}
 
       <section className="mt-5 rounded-tarjeta border border-borde bg-white" aria-busy={busesQuery.isPending}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde p-4">
@@ -228,7 +235,11 @@ export function AdminBuses() {
                       </td>
                       {mostrarAcciones && (
                         <td className="px-5 py-3.5 text-right">
-                          <MenuAcciones etiqueta={`Acciones del bus N.º ${b.numero}`} acciones={accionesDe(b)} />
+                          <MenuAcciones
+                            etiqueta={`Acciones del bus N.º ${b.numero}`}
+                            acciones={accionesDe(b)}
+                            ocupado={procesando.has(b.id)}
+                          />
                         </td>
                       )}
                     </tr>
@@ -255,6 +266,8 @@ export function AdminBuses() {
       >
         <FormularioBus buses={buses} onOcupado={setGuardando} onCerrar={() => setPanelAbierto(false)} />
       </PanelLateral>
+
+      <ModalErrorEstado contenido={errorEstado} onCerrar={() => setErrorEstado(null)} />
 
       <ModalConfirmar
         abierto={aEliminar !== null}

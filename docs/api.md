@@ -38,6 +38,8 @@ Toda respuesta 4xx o 5xx trae este cuerpo:
 | 409 | `PAGO_EN_PROCESO_BANCARIO` | El banco ya está procesando el débito; no se cancela a ciegas y debe verificarse en unos segundos. |
 | 409 | `REEMBOLSO_NO_DISPONIBLE` | La pasarela no aprobó el reembolso; la compra sigue activa y sus sillas no se liberan. |
 | 409 | `RUTA_DUPLICADA` / `BUS_DUPLICADO` | Ya existe una ruta con ese origen y destino, o un bus con ese número. |
+| 409 | `BUS_EN_RUTA` / `CONDUCTOR_EN_RUTA` | No se puede cambiar el estado: tiene un viaje rodando ahora. |
+| 409 | `BUS_CON_VIAJES_PROGRAMADOS` / `CONDUCTOR_CON_VIAJES_PROGRAMADOS` | No se puede cambiar el estado: tiene viajes que aún no salen. |
 | 410 | `RESERVA_EXPIRADA` | La reserva venció y las sillas se liberaron. |
 | 410 | `ENLACE_VENCIDO` | El enlace para recuperar la contraseña venció o ya se usó. |
 
@@ -273,6 +275,28 @@ Conductor = { id: string, nombres: string, apellidos: string, licencia: string,
               estado: 'disponible' | 'en_viaje', viajesHoy: number }
 ```
 
+#### Cambiar el estado de un bus o un conductor
+- `PATCH /admin/buses/:id/estado`
+  - **Recibe:** `{ estado: 'disponible' | 'mantenimiento' | 'inactivo' }`
+  - **Devuelve 200:** `{ id, numero, placa, capacidad, distribucion, estado }`
+- `PATCH /admin/conductores/:id/estado`
+  - **Recibe:** `{ estado: 'disponible' | 'inactivo' }`
+  - **Devuelve 200:** `{ id, nombres, apellidos, licencia, estado, viajesHoy }`
+- **Errores** (ambos): 400 `DATOS_INVALIDOS` (estado no válido), 404 `NO_ENCONTRADO` y 409 con
+  `mensaje` listo para mostrar:
+
+  | `codigo` | Cuándo |
+  |---|---|
+  | `BUS_EN_RUTA` | El bus tiene un viaje rodando ahora; no se puede enviar a mantenimiento ni desactivar. |
+  | `BUS_CON_VIAJES_PROGRAMADOS` | El bus tiene viajes que aún no salen; no se puede enviar a mantenimiento ni desactivar. |
+  | `CONDUCTOR_EN_RUTA` | El conductor tiene un viaje rodando ahora; no se puede desactivar. |
+  | `CONDUCTOR_CON_VIAJES_PROGRAMADOS` | El conductor tiene viajes que aún no salen; no se puede desactivar. |
+
+- Volver a `disponible` (reactivar) no tiene restricciones.
+- Un bus en `mantenimiento` o `inactivo`, o un conductor `inactivo`, no se puede asignar a un viaje
+  (400) ni aparece en `busesLibres` / `conductoresLibres` del 409 de cruce. En "Programar viaje"
+  el frontend no los muestra en los selectores ni en el tablero de disponibilidad.
+
 ### Viajes (despacho)
 - `GET /admin/viajes?fecha=YYYY-MM-DD` → `ViajeAdmin[]`. Alimenta la agenda del día.
   ```ts
@@ -301,7 +325,8 @@ campos nuevos son opcionales en las respuestas actuales y los endpoints son nuev
 implementados en `src/mocks/` (`VITE_USE_MOCKS=true`). Qué acciones muestra el panel lo decide
 `capacidadesAdmin` en `frontend/src/config.ts`: con mocks están todas activas y con el backend
 real, apagadas (la interfaz no las muestra ni llama a esos endpoints). Cuando backend implemente
-una, se cambia a `true` en ese archivo. Las columnas, filtros y tarjetas cuyo dato no llega en
+una, se cambia a `true` en ese archivo. El cambio de estado de buses y conductores ya está en el
+backend y pasó a la sección 5. Las columnas, filtros y tarjetas cuyo dato no llega en
 las respuestas se ocultan.
 
 ### Campos nuevos en respuestas existentes (opcionales)
@@ -327,9 +352,8 @@ ProximoViaje = { viajeId: string, salida: string /* ISO */, origen: string, dest
 Reglas de estado:
 - `en_viaje`: tiene un viaje que está rodando ahora. `con_viaje`: tiene un viaje que sale hoy y
   aún no ha salido. `disponible`: ninguno de los anteriores. Los calcula el sistema.
-- `mantenimiento` (solo buses) e `inactivo` los pone el admin.
-- Un bus en `mantenimiento` o `inactivo`, o un conductor `inactivo`, no se puede asignar a un
-  viaje (400) ni aparece en `busesLibres` / `conductoresLibres` del 409 de cruce.
+- `mantenimiento` (solo buses) e `inactivo` los pone el admin (ver "Cambiar el estado de un bus
+  o un conductor" en la sección 5).
 
 ### Validaciones nuevas al crear
 - `POST /admin/buses`: `placa` con formato `ABC-123` (3 letras + 3 números) y `capacidad` de
@@ -343,14 +367,12 @@ Reglas de estado:
 | Método y ruta | Recibe | Devuelve | Errores |
 |---|---|---|---|
 | `POST /admin/viajes/:id/cancelar` | — | 200 `ViajeAdmin` con `estado: 'cancelado'` | 404, 409 `VIAJE_NO_CANCELABLE` (ya salió o ya estaba cancelado) |
-| `PATCH /admin/buses/:id/estado` | `{ estado: 'disponible' \| 'mantenimiento' \| 'inactivo' }` | 200 `Bus` | 400, 404, 409 `BUS_CON_VIAJES` |
 | `DELETE /admin/buses/:id` | — | 204 | 404, 409 `BUS_CON_VIAJES` |
 | `PUT /admin/conductores/:id` | `ConductorDatos` (igual que al crear) | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_DUPLICADO` |
-| `PATCH /admin/conductores/:id/estado` | `{ estado: 'disponible' \| 'inactivo' }` | 200 `Conductor` | 400, 404, 409 `CONDUCTOR_CON_VIAJES` |
 | `DELETE /admin/conductores/:id` | — | 204 | 404, 409 `CONDUCTOR_CON_VIAJES` |
 
-- `BUS_CON_VIAJES` / `CONDUCTOR_CON_VIAJES`: tiene viajes programados que aún no salen; no se
-  puede eliminar, desactivar ni (bus) enviar a mantenimiento.
+- `BUS_CON_VIAJES` / `CONDUCTOR_CON_VIAJES` (solo al eliminar): tiene viajes programados que
+  aún no salen; no se puede eliminar.
 - Al cancelar un viaje (propuesta, a confirmar con negocio): sus compras activas quedan
   `cancelada` con reembolso del 100 %, las reservas activas se liberan y el viaje deja de
   aparecer en `GET /viajes`.
@@ -361,8 +383,8 @@ Reglas de estado:
 | HTTP | `codigo` | Cuándo |
 |------|----------|--------|
 | 409 | `VIAJE_NO_CANCELABLE` | El viaje ya salió o ya estaba cancelado. |
-| 409 | `BUS_CON_VIAJES` | El bus tiene viajes programados. |
-| 409 | `CONDUCTOR_CON_VIAJES` | El conductor tiene viajes programados. |
+| 409 | `BUS_CON_VIAJES` | Al eliminar: el bus tiene viajes programados. |
+| 409 | `CONDUCTOR_CON_VIAJES` | Al eliminar: el conductor tiene viajes programados. |
 | 409 | `CONDUCTOR_DUPLICADO` | Ya existe un conductor con ese documento (cédula). |
 
 ### Mapa de sillas con capacidad impar (solo presentación)

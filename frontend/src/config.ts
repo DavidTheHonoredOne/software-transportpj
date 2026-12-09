@@ -13,22 +13,22 @@ export const config = {
 } as const
 
 /**
- * Acciones del panel admin que dependen de endpoints que el backend real aún no tiene
- * (ver "Propuesta Admin v2" en docs/api.md). Con mocks están todas activas; con el backend real,
+ * Acciones del panel admin que dependen de endpoints de "Propuesta Admin v2". Las que el backend
+ * aún no tiene están activas solo con mocks; con el backend real,
  * apagadas: la interfaz no las muestra y nunca llama a esos endpoints.
  * Cuando backend implemente una, basta con cambiarla aquí a `true`.
  */
 export const capacidadesAdmin = {
   /** POST /admin/viajes/:id/cancelar */
   cancelarViaje: config.usarMocks,
-  /** PATCH /admin/buses/:id/estado */
-  estadoBus: config.usarMocks,
+  /** PATCH /admin/buses/:id/estado (ya implementado en backend) */
+  estadoBus: true,
   /** DELETE /admin/buses/:id */
   eliminarBus: config.usarMocks,
   /** PUT /admin/conductores/:id */
   editarConductor: config.usarMocks,
-  /** PATCH /admin/conductores/:id/estado */
-  estadoConductor: config.usarMocks,
+  /** PATCH /admin/conductores/:id/estado (ya implementado en backend) */
+  estadoConductor: true,
   /** DELETE /admin/conductores/:id */
   eliminarConductor: config.usarMocks,
   /** Cédula repetida (409 CONDUCTOR_DUPLICADO): hoy solo la validan los mocks */

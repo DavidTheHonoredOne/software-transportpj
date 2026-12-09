@@ -96,6 +96,9 @@ function estadoCalculado(filtro: (v: ViajeDb) => boolean): 'en_viaje' | 'con_via
 const tieneViajesProgramados = (filtro: (v: ViajeDb) => boolean) =>
   viajesVigentes().some((v) => filtro(v) && dayjs(v.salida).isAfter(dayjs()))
 
+/** Tiene un viaje rodando ahora mismo (ya salió y aún no llega). */
+const estaEnRuta = (filtro: (v: ViajeDb) => boolean) => estadoCalculado(filtro) === 'en_viaje'
+
 function busPublico(b: BusDb): Bus {
   const filtro = (v: ViajeDb) => v.busId === b.id
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -308,12 +311,24 @@ export const adminHandlers = [
     if (!['disponible', 'mantenimiento', 'inactivo'].includes(estado)) {
       return error(400, 'DATOS_INVALIDOS', 'Estado no válido.')
     }
-    if (estado !== 'disponible' && tieneViajesProgramados((v) => v.busId === bus.id)) {
-      return error(409, 'BUS_CON_VIAJES', 'El bus tiene viajes programados. Cancélalos o cámbiales el bus primero.')
+    if (estado !== 'disponible') {
+      const delBus = (v: ViajeDb) => v.busId === bus.id
+      if (estaEnRuta(delBus)) {
+        return error(409, 'BUS_EN_RUTA', `El bus N.º ${bus.numero} está en ruta. Espera a que termine el viaje.`)
+      }
+      if (tieneViajesProgramados(delBus)) {
+        return error(
+          409,
+          'BUS_CON_VIAJES_PROGRAMADOS',
+          `El bus N.º ${bus.numero} tiene viajes programados. Cancélalos o cámbiales el bus primero.`,
+        )
+      }
     }
     bus.estado = estado
     guardar()
-    return HttpResponse.json(busPublico(bus))
+    // Misma forma que el backend real: sin proximoViaje.
+    const { id, numero, placa, capacidad, distribucion, estado: estadoPublico } = busPublico(bus)
+    return HttpResponse.json({ id, numero, placa, capacidad, distribucion, estado: estadoPublico })
   }),
 
   http.delete(`${API}/admin/buses/:id`, async ({ request, params }) => {
@@ -385,16 +400,25 @@ export const adminHandlers = [
     if (!conductor) return error(404, 'NO_ENCONTRADO', 'El conductor no existe.')
     const { estado } = (await request.json()) as { estado: EstadoConductorManual }
     if (!['disponible', 'inactivo'].includes(estado)) return error(400, 'DATOS_INVALIDOS', 'Estado no válido.')
-    if (estado === 'inactivo' && tieneViajesProgramados((v) => v.conductorId === conductor.id)) {
-      return error(
-        409,
-        'CONDUCTOR_CON_VIAJES',
-        'El conductor tiene viajes programados. Cancélalos o cámbiales el conductor primero.',
-      )
+    if (estado === 'inactivo') {
+      const delConductor = (v: ViajeDb) => v.conductorId === conductor.id
+      const nombre = `${conductor.nombres} ${conductor.apellidos}`
+      if (estaEnRuta(delConductor)) {
+        return error(409, 'CONDUCTOR_EN_RUTA', `${nombre} está en ruta. Espera a que termine el viaje.`)
+      }
+      if (tieneViajesProgramados(delConductor)) {
+        return error(
+          409,
+          'CONDUCTOR_CON_VIAJES_PROGRAMADOS',
+          `${nombre} tiene viajes programados. Cancélalos o cámbiales el conductor primero.`,
+        )
+      }
     }
     conductor.inactivo = estado === 'inactivo'
     guardar()
-    return HttpResponse.json(conductorPublico(conductor))
+    // Misma forma que el backend real: sin documento, telefono ni proximoViaje.
+    const { id, nombres, apellidos, licencia, estado: estadoPublico, viajesHoy } = conductorPublico(conductor)
+    return HttpResponse.json({ id, nombres, apellidos, licencia, estado: estadoPublico, viajesHoy })
   }),
 
   http.delete(`${API}/admin/conductores/:id`, async ({ request, params }) => {
