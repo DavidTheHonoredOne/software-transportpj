@@ -1,0 +1,130 @@
+@import 'tailwindcss';
+
+/* Tokens de diseño (ver docs/mockups.pdf) */
+@theme {
+  --font-sans: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+
+  --color-azul: #1d4ed8;
+  --color-azul-claro: #eff4ff;
+  --color-azul-medio: #3b82f6;
+  --color-naranja: #f97316;
+  --color-naranja-claro: #fff4ed;
+  --color-oscuro: #101828;
+  --color-oscuro-2: #1d2939;
+  --color-fondo: #f7f8fa;
+  --color-borde: #e4e7ec;
+  --color-gris: #475467;
+  --color-etiqueta: #344054;
+  --color-gris-claro: #98a2b3;
+  --color-apagado: #d0d5dd;
+  --color-verde: #05603a;
+  --color-verde-claro: #ecfdf3;
+  --color-rojo: #b42318;
+  --color-rojo-claro: #fef3f2;
+
+  --radius-campo: 12px;
+  --radius-tarjeta: 20px;
+
+  --shadow-flotante: 0 12px 32px -8px rgb(16 24 40 / 0.18);
+}
+
+@layer base {
+  :root {
+    /* Alto de la barra superior fija: lo usan el encabezado y el menú del admin (sticky debajo de ella). */
+    --alto-barra: 66px;
+  }
+  html {
+    @apply bg-fondo text-oscuro antialiased;
+  }
+  body {
+    @apply min-h-screen font-sans;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-azul;
+  }
+}
+
+@media print {
+  .no-imprimir {
+    display: none !important;
+  }
+}
+
+/* ── Animaciones (máx. 250 ms, solo opacidad salvo el trazo del check) ── */
+@keyframes aparecer {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Pulso del contador: 1 s por ciclo, pero el cambio visible dura 250 ms (de 75 % a 100 %). */
+@keyframes pulso-suave {
+  0%,
+  75%,
+  100% {
+    opacity: 1;
+  }
+  87% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes dibujar-trazo {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@layer components {
+  .aparecer {
+    animation: aparecer 200ms ease-out both;
+  }
+
+  /* Aparición escalonada: cada hijo directo entra 40 ms después del anterior (tope 160 ms). */
+  .escalonado > * {
+    animation: aparecer 200ms ease-out both;
+  }
+  .escalonado > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .escalonado > :nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .escalonado > :nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .escalonado > :nth-child(n + 5) {
+    animation-delay: 160ms;
+  }
+
+  .pulso-suave {
+    animation: pulso-suave 1s ease-in-out infinite;
+  }
+
+  /* Check de "Pago aprobado": el círculo aparece y el trazo se dibuja. */
+  .check-animado {
+    animation: aparecer 200ms ease-out both;
+  }
+  .check-animado path {
+    stroke-dasharray: 22;
+    stroke-dashoffset: 22;
+    animation: dibujar-trazo 250ms ease-out 120ms forwards;
+  }
+}
+
+/* Movimiento reducido: todo se resuelve al instante. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
