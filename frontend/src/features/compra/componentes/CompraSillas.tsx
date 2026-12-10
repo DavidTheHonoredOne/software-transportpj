@@ -31,6 +31,7 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
     register,
     control,
     getValues,
+    setValue,
     handleSubmit,
     formState: { errors },
   } = useForm<DatosPasajeros>({
@@ -87,7 +88,7 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
             onAlternar={r.alternar}
           />
           <form noValidate onSubmit={irAPagar}>
-            <SeccionPasajeros campos={fields} register={register} errores={errors.pasajeros} />
+            <SeccionPasajeros campos={fields} register={register} setValue={setValue} errores={errors.pasajeros} />
           </form>
           <PanelResumenSillas
             segundos={r.segundos}
