@@ -1,6 +1,8 @@
 import type { FieldErrors, UseFormRegister } from 'react-hook-form'
+import { Boton } from '@/components/Boton'
 import { Campo } from '@/components/Campo'
 import { Entrada } from '@/components/Entrada'
+import { Icono } from '@/components/Icono'
 import { formatearSilla } from '@/lib/formato'
 import type { DatosPasajeros } from '../esquemas'
 
@@ -9,10 +11,12 @@ interface TarjetaPasajeroProps {
   silla: number
   register: UseFormRegister<DatosPasajeros>
   errores?: FieldErrors<DatosPasajeros>['pasajeros']
+  /** Presente solo en el primer pasajero: autocompleta con el perfil del usuario. */
+  onAutocompletar?: () => void
 }
 
 /** Un formulario de pasajero por cada silla elegida (regla 5). */
-export function TarjetaPasajero({ indice, silla, register, errores }: TarjetaPasajeroProps) {
+export function TarjetaPasajero({ indice, silla, register, errores, onAutocompletar }: TarjetaPasajeroProps) {
   const error = errores?.[indice]
   const id = `pasajero-${silla}`
   return (
@@ -23,7 +27,25 @@ export function TarjetaPasajero({ indice, silla, register, errores }: TarjetaPas
           <span className="text-[9px] leading-none font-bold">SILLA</span>
           <span className="text-lg leading-tight font-bold">{formatearSilla(silla)}</span>
         </span>
-        <Campo etiqueta="Nombre completo" htmlFor={`${id}-nombre`} error={error?.nombre?.message} className="flex-1">
+        <Campo
+          etiqueta="Nombre completo"
+          htmlFor={`${id}-nombre`}
+          error={error?.nombre?.message}
+          className="flex-1"
+          accion={
+            onAutocompletar && (
+              <Boton
+                variante="enlace"
+                onClick={onAutocompletar}
+                className="gap-1.5"
+                title="Autocompletar con los datos de tu perfil"
+              >
+                <Icono nombre="usuario" tamano={16} />
+                Usar mis datos
+              </Boton>
+            )
+          }
+        >
           <Entrada
             id={`${id}-nombre`}
             placeholder="Como aparece en el documento"

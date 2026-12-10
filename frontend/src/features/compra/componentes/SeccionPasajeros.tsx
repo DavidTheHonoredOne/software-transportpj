@@ -1,5 +1,7 @@
-import type { FieldArrayWithId, FieldErrors, UseFormRegister } from 'react-hook-form'
+import type { FieldArrayWithId, FieldErrors, UseFormRegister, UseFormSetValue } from 'react-hook-form'
 import { config } from '@/config'
+import { useSesionStore } from '@/store/sesionStore'
+import { datosPasajeroDesdeUsuario } from '../autocompletarPasajero'
 import type { DatosPasajeros } from '../esquemas'
 import { MAX_PASAJEROS } from '../hooks/useReserva'
 import { TarjetaPasajero } from './TarjetaPasajero'
@@ -7,11 +9,26 @@ import { TarjetaPasajero } from './TarjetaPasajero'
 interface SeccionPasajerosProps {
   campos: FieldArrayWithId<DatosPasajeros, 'pasajeros'>[]
   register: UseFormRegister<DatosPasajeros>
+  setValue: UseFormSetValue<DatosPasajeros>
   errores?: FieldErrors<DatosPasajeros>['pasajeros']
 }
 
 /** "2. Pasajeros": un formulario por silla elegida. */
-export function SeccionPasajeros({ campos, register, errores }: SeccionPasajerosProps) {
+export function SeccionPasajeros({ campos, register, setValue, errores }: SeccionPasajerosProps) {
+  const usuario = useSesionStore((s) => s.usuario)
+  const datosPerfil = datosPasajeroDesdeUsuario(usuario)
+
+  // Solo rellena los campos con datos utilizables; el resto queda para edición manual.
+  const autocompletar = (indice: number) => {
+    if (!datosPerfil) return
+    if (datosPerfil.nombre) {
+      setValue(`pasajeros.${indice}.nombre`, datosPerfil.nombre, { shouldDirty: true, shouldValidate: true })
+    }
+    if (datosPerfil.documento) {
+      setValue(`pasajeros.${indice}.documento`, datosPerfil.documento, { shouldDirty: true, shouldValidate: true })
+    }
+  }
+
   return (
     <section aria-labelledby="titulo-pasajeros">
       <div className="flex items-baseline justify-between">
@@ -31,7 +48,14 @@ export function SeccionPasajeros({ campos, register, errores }: SeccionPasajeros
           </div>
         ) : (
           campos.map((campo, i) => (
-            <TarjetaPasajero key={campo.id} indice={i} silla={campo.silla} register={register} errores={errores} />
+            <TarjetaPasajero
+              key={campo.id}
+              indice={i}
+              silla={campo.silla}
+              register={register}
+              errores={errores}
+              onAutocompletar={i === 0 && datosPerfil ? () => autocompletar(0) : undefined}
+            />
           ))
         )}
       </div>
