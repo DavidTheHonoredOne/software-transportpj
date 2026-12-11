@@ -29,7 +29,9 @@ export function PestanasCompras({ activo, cantidadPendientes = 0, onCambiar }: P
     }
     colocar()
     // Solo anima después de la primera colocación, para que no entre deslizándose desde la esquina.
-    const marco = requestAnimationFrame(() => pastilla.setAttribute('data-lista', ''))
+    const marco = requestAnimationFrame(() => {
+      pastilla.dataset.lista = ''
+    })
     const observador = new ResizeObserver(colocar)
     observador.observe(contenedor)
     return () => {

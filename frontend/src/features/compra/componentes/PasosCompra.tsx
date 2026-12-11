@@ -7,7 +7,7 @@ const pasos: { valor: PasoCompra; etiqueta: string }[] = [
 ]
 
 /** Indicador Sillas → Pasajeros → Pago con una pastilla que se desliza al paso actual. */
-export function PasosCompra({ actual }: { actual: PasoCompra }) {
+export function PasosCompra({ actual }: Readonly<{ actual: PasoCompra }>) {
   const indice = pasos.findIndex((p) => p.valor === actual)
   return (
     <nav aria-label="Pasos de la compra">
@@ -21,13 +21,17 @@ export function PasosCompra({ actual }: { actual: PasoCompra }) {
         {pasos.map((p, i) => {
           const esActual = i === indice
           const hecho = i < indice
+          let colorTexto = 'text-gris'
+          if (esActual) {
+            colorTexto = 'text-oscuro'
+          } else if (hecho) {
+            colorTexto = 'text-azul'
+          }
           return (
             <li
               key={p.valor}
               aria-current={esActual ? 'step' : undefined}
-              className={`relative flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none ${
-                esActual ? 'text-oscuro' : hecho ? 'text-azul' : 'text-gris'
-              }`}
+              className={`relative flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none ${colorTexto}`}
             >
               <span
                 aria-hidden="true"
