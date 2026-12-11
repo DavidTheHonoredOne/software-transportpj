@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate } from 'react-router'
@@ -10,6 +11,7 @@ import { urlResultados } from '@/features/viajes/hooks/useBusquedaUrl'
 import type { ViajeResumen } from '@/types'
 import { ModalReservaExpirada } from './ModalReservaExpirada'
 import { PanelResumenSillas } from './PanelResumenSillas'
+import { PasosCompra, type PasoCompra } from './PasosCompra'
 import { ResumenTrayecto } from './ResumenTrayecto'
 import { SeccionPasajeros } from './SeccionPasajeros'
 import { TarjetaSillas } from './TarjetaSillas'
@@ -45,6 +47,8 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
     replace(sillas.map((s) => pasajeroDe(s, getValues('pasajeros'))))
 
   const r = useReserva(viaje.id, sincronizarPasajeros)
+  // Sillas y pasajeros comparten pantalla: el paso activo sigue a la sección donde está el foco.
+  const [paso, setPaso] = useState<PasoCompra>('sillas')
   const yaSalio = enBogota(viaje.salida).isBefore(dayjs())
 
   const volver = async () => {
@@ -65,6 +69,11 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
       <div className="mt-4">
         <ResumenTrayecto viaje={viaje} />
       </div>
+      {!yaSalio && (
+        <div className="mt-6">
+          <PasosCompra actual={paso} />
+        </div>
+      )}
 
       {yaSalio ? (
         <div className="mt-6 rounded-tarjeta border border-borde bg-white px-6 py-12">
@@ -74,20 +83,22 @@ export function CompraSillas({ viaje }: { viaje: ViajeResumen }) {
         </div>
       ) : (
         <div className="mt-6 grid items-start gap-6 lg:grid-cols-[288px_1fr_270px]">
-          <TarjetaSillas
-            viajeId={viaje.id}
-            mias={r.sillas}
-            aviso={r.aviso}
-            pagoPendiente={r.pagoPendiente}
-            cancelandoPago={r.cancelandoPago}
-            errorCancelacion={r.errorCancelacion}
-            onRetomarPago={r.retomarPago}
-            onCancelarPago={r.cancelarPagoPendiente}
-            procesando={r.procesando}
-            bloqueado={r.vencida}
-            onAlternar={r.alternar}
-          />
-          <form noValidate onSubmit={irAPagar}>
+          <div className="min-w-0" onFocus={() => setPaso('sillas')}>
+            <TarjetaSillas
+              viajeId={viaje.id}
+              mias={r.sillas}
+              aviso={r.aviso}
+              pagoPendiente={r.pagoPendiente}
+              cancelandoPago={r.cancelandoPago}
+              errorCancelacion={r.errorCancelacion}
+              onRetomarPago={r.retomarPago}
+              onCancelarPago={r.cancelarPagoPendiente}
+              procesando={r.procesando}
+              bloqueado={r.vencida}
+              onAlternar={r.alternar}
+            />
+          </div>
+          <form noValidate onSubmit={irAPagar} onFocus={() => setPaso('pasajeros')}>
             <SeccionPasajeros campos={fields} register={register} setValue={setValue} errores={errors.pasajeros} />
           </form>
           <PanelResumenSillas

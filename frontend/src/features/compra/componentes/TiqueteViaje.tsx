@@ -10,7 +10,7 @@ interface TiqueteViajeProps {
   total: number
 }
 
-/** Tiquete con talón oscuro y código QR, uno por pasajero. */
+/** Tiquete tipo pasabordo: cuerpo, perforación lateral y talón oscuro con QR, uno por pasajero. */
 export function TiqueteViaje({ tiquete, viaje, numero, total }: TiqueteViajeProps) {
   const datos = [
     { etiqueta: 'Pasajero', valor: tiquete.pasajero.nombre },
@@ -58,7 +58,16 @@ export function TiqueteViaje({ tiquete, viaje, numero, total }: TiqueteViajeProp
         </dl>
       </div>
       <div className="relative flex w-[250px] shrink-0 flex-col items-center justify-center gap-3 bg-oscuro p-5 max-sm:hidden print:bg-white">
-        <span className="absolute inset-y-0 left-0 border-l-[3px] border-dotted border-white" aria-hidden="true" />
+        {/* Perforación de pasabordo: muescas arriba y abajo unidas por una línea de agujeros. */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-0 print:hidden">
+          <span className="absolute -top-px left-0 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-borde bg-fondo" />
+          <span className="absolute inset-y-4 left-0 border-l-[3px] border-dotted border-white/60" />
+          <span className="absolute -bottom-px left-0 size-5 -translate-x-1/2 translate-y-1/2 rounded-full border border-borde bg-fondo" />
+        </span>
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 hidden border-l-2 border-dashed border-borde print:block"
+        />
         <CodigoQr texto={tiquete.codigo} />
         <p className="text-sm text-[#d0d5dd] print:text-oscuro">Muéstralo al abordar</p>
       </div>

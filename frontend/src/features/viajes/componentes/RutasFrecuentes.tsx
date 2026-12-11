@@ -13,7 +13,7 @@ export function RutasFrecuentes() {
       <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {rutas.isPending
           ? Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="h-[120px] animate-pulse rounded-tarjeta border border-borde bg-white" />
+              <div key={i} className="h-[120px] animate-pulse motion-reduce:animate-none rounded-tarjeta border border-borde bg-white" />
             ))
           : rutas.data.slice(0, 4).map((r) => <TarjetaRutaFrecuente key={r.id} ruta={r} />)}
       </div>

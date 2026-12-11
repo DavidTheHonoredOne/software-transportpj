@@ -1,12 +1,12 @@
 import { Aviso } from '@/components/Aviso'
 import { Boton } from '@/components/Boton'
 import { Icono } from '@/components/Icono'
-import { Spinner } from '@/components/Spinner'
 import type { DetallePagoPendiente } from '@/types'
 import type { AvisoSillas } from '../hooks/useReserva'
 import { useMapaSillas } from '../hooks/useViaje'
 import { LeyendaSillas } from './LeyendaSillas'
 import { MapaBus } from './MapaBus'
+import { MapaBusCargando } from './MapaBusCargando'
 
 interface TarjetaSillasProps {
   viajeId: string
@@ -102,11 +102,7 @@ export function TarjetaSillas({
       )}
 
       <div className="mt-4">
-        {mapa.isPending && (
-          <div className="flex h-[480px] items-center justify-center rounded-[28px] bg-[#f2f4f7] text-azul">
-            <Spinner />
-          </div>
-        )}
+        {mapa.isPending && <MapaBusCargando />}
         {mapa.isError && <Aviso>No pudimos cargar el mapa de sillas. Recarga la página.</Aviso>}
         {mapa.isSuccess && (
           <MapaBus
