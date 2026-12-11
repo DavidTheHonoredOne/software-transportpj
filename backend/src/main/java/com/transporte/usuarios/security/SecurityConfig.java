@@ -96,6 +96,7 @@ public class SecurityConfig {
                                 "/auth/recuperar/validar"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/health", "/ciudades", "/rutas", "/viajes/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/verificar-tiquete/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )

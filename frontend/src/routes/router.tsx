@@ -21,6 +21,7 @@ import { PagoAprobado } from '@/features/compra/paginas/PagoAprobado'
 import { MisTiquetes } from '@/features/tiquetes/paginas/MisTiquetes'
 import { DetalleCompra } from '@/features/tiquetes/paginas/DetalleCompra'
 import { PagoRespuesta } from '@/pages/PagoRespuesta'
+import { VerificarTiquete } from '@/pages/VerificarTiquete'
 
 export const router = createBrowserRouter([
   {
@@ -40,6 +41,7 @@ export const router = createBrowserRouter([
           { index: true, element: <Inicio /> },
           { path: '/viajes', element: <Resultados /> },
           { path: '/recuperar', element: <RecuperarContrasena /> },
+          { path: '/verificar-tiquete', element: <VerificarTiquete /> },
           {
             element: <RequiereSesion />,
             children: [
