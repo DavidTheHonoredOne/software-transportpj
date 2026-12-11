@@ -36,6 +36,7 @@ import { ModalReservaExpirada } from './ModalReservaExpirada'
 import { PagoPendiente } from './PagoPendiente'
 import { PagoRechazado } from './PagoRechazado'
 import { PanelResumenPago } from './PanelResumenPago'
+import { PasosCompra } from './PasosCompra'
 import { SelectorMetodoPago } from './SelectorMetodoPago'
 
 interface CompraPagoProps {
@@ -258,6 +259,9 @@ export function CompraPago({ viaje, reserva, pasajeros }: CompraPagoProps) {
       {!detallePendiente && vista !== 'pendiente' && (
         <EnlaceVolver a={`/compra/${viaje.id}`}>Volver a pasajeros</EnlaceVolver>
       )}
+      <div className="mt-4">
+        <PasosCompra actual="pago" />
+      </div>
       <div className="mt-4 grid items-start gap-7 lg:grid-cols-[1fr_322px]">
         <section className="rounded-tarjeta border border-borde bg-white p-7" aria-labelledby="titulo-pago">
           <h1 id="titulo-pago" className={`text-[28px] font-bold ${vista === 'formulario' ? '' : 'sr-only'}`}>

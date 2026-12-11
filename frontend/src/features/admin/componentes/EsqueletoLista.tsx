@@ -11,7 +11,7 @@ export function EsqueletoLista({ filas = 3, forma = 'filas' }: EsqueletoListaPro
   return (
     <div className={contenedor} aria-hidden="true">
       {Array.from({ length: filas }, (_, i) => (
-        <div key={i} className={`${alto} animate-pulse rounded-tarjeta border border-borde bg-fondo`} />
+        <div key={i} className={`${alto} animate-pulse motion-reduce:animate-none rounded-tarjeta border border-borde bg-fondo`} />
       ))}
     </div>
   )

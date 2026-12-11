@@ -31,8 +31,8 @@ export function Silla({ numero, estado, procesando, onAlternar }: SillaProps) {
       disabled={noDisponible}
       aria-pressed={estado === 'tuya'}
       aria-label={`Silla ${numero}, ${textos[estado]}`}
-      className={`flex size-[42px] items-center justify-center rounded-[10px] text-sm font-bold transition-[color,background-color,border-color,box-shadow] duration-200 ${estilos[estado]} ${
-        procesando ? 'animate-pulse' : ''
+      className={`flex size-[42px] items-center justify-center rounded-[10px] text-sm font-bold transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-out active:scale-95 disabled:active:scale-100 motion-reduce:transition-none ${estilos[estado]} ${
+        procesando ? 'animate-pulse motion-reduce:animate-none' : ''
       }`}
     >
       {numero}

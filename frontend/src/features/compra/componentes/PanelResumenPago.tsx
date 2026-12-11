@@ -34,7 +34,7 @@ export function PanelResumenPago({ viaje, pasajeros, segundos, idFormulario, pag
       </ul>
       <div className="mt-5 flex items-end justify-between border-t border-white/10 pt-5">
         <span className="text-[15px] text-[#d0d5dd]">Total a pagar</span>
-        <span className="text-[32px] leading-none font-extrabold">{formatearPrecio(total)}</span>
+        <span className="text-[32px] leading-none font-extrabold tabular-nums">{formatearPrecio(total)}</span>
       </div>
       <Boton
         type="submit"
@@ -42,7 +42,7 @@ export function PanelResumenPago({ viaje, pasajeros, segundos, idFormulario, pag
         variante="acento"
         tamano="lg"
         anchoCompleto
-        className="mt-5"
+        className="mt-5 tabular-nums"
         cargando={pagando}
         disabled={deshabilitado}
       >

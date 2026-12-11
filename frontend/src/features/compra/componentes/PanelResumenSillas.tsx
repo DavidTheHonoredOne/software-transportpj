@@ -29,7 +29,7 @@ export function PanelResumenSillas({ segundos, sillas, precio, onIrAPagar, desha
       </dl>
       <div className="mt-5 flex items-end justify-between border-t border-white/10 pt-5">
         <span className="text-[15px] text-[#d0d5dd]">Total</span>
-        <span className="text-[32px] leading-none font-extrabold">{formatearPrecio(sillas.length * precio)}</span>
+        <span className="text-[32px] leading-none font-extrabold tabular-nums">{formatearPrecio(sillas.length * precio)}</span>
       </div>
       <Boton variante="acento" tamano="lg" anchoCompleto className="mt-5" onClick={onIrAPagar} disabled={deshabilitado}>
         Ir a pagar
