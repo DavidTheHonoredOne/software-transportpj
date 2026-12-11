@@ -10,7 +10,7 @@ export function Buscador({ inicial }: { inicial: DatosBusqueda }) {
 
   return (
     <div id="buscador" className="scroll-mt-24 rounded-tarjeta bg-white p-6 shadow-flotante">
-      {ciudades.isPending && <div className="h-[82px] animate-pulse rounded-campo bg-fondo" aria-label="Cargando ciudades" />}
+      {ciudades.isPending && <div className="h-[82px] animate-pulse motion-reduce:animate-none rounded-campo bg-fondo" aria-label="Cargando ciudades" />}
       {ciudades.isError && (
         <p role="alert" className="py-6 text-center text-sm text-rojo">
           No pudimos cargar las ciudades. Recarga la página.
