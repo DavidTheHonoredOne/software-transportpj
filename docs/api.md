@@ -245,6 +245,42 @@ Cotiza el reembolso **antes** de confirmar la cancelación.
 
 ---
 
+## 6. Verificación pública de tiquete 🔓
+
+Permite verificar la validez de un tiquete escaneando su código QR. No requiere autenticación.
+
+### `GET /verificar-tiquete`
+
+- **Recibe:** `codigo` (string) — el contenido del código QR del tiquete (ej. `KAMINO|TR-000042|5|7`)
+- **Devuelve 200:** `TiqueteVerificacionResponse`
+- **Errores:** 404 si el código no corresponde a ningún tiquete
+
+```ts
+TiqueteVerificacionResponse = {
+  valido: boolean,
+  codigoCompra: string,   // "TR-000042"
+  viaje: {
+    id: string, rutaId: string, origen: string, destino: string,
+    salida: string, llegada: string, duracionMin: number,
+    precio: number, busNumero: string, capacidad: number, sillasLibres: number
+  },
+  silla: number,
+  pasajero: { nombre: string, documento: string },
+  estado: string          // "RESERVADO" | "PAGADO" | "EXPIRADO" | "LIBERADO" | "CANCELADO"
+}
+```
+
+### `GET /verificar-tiquete/vista`
+
+Vista HTML para verificar un tiquete desde el navegador (ej. al escanear el código QR con un celular).
+Devuelve una página legible en lugar de JSON crudo.
+
+- **Recibe:** `codigo` (string) — el contenido del código QR del tiquete
+- **Devuelve 200:** página HTML con los datos del tiquete (viaje, silla, pasajero, estado)
+- **Errores:** 404 si el código no corresponde a ningún tiquete
+
+---
+
 ## 5. Administración 🔒 (solo rol `admin`, si no → 403 `SIN_PERMISO`)
 
 ### Rutas
